@@ -9,6 +9,61 @@ manual, FAQ, gallery) are not listed either.
 
 ## Unreleased
 
+## 1.06 — 2026-12-03
+
+### Added
+
+- Track layer: "Select and trim by threshold". Choose a variable (wind, pressure, distance to
+  land, latitude, ...) and a threshold; only storms in which the variable reaches the threshold
+  (at or above, or at or below) are drawn, each track starts at the first point that reaches it,
+  and it ends either at the end of the track or just before the first point that no longer meets
+  the condition (optionally with a separate end threshold). Missing values are ignored in the
+  test, and the condition is combined with the selection by genesis year/month or index. It is
+  listed in the "Processing applied to this figure" box and reproduced in the generated script.
+- Track layer: "Pick individual storms from the candidates". After narrowing the tracks by genesis
+  year/month, by index or by the threshold condition, a checkbox opens a list of the candidates
+  (`index: name (genesis date)`; the name comes from a per-storm text variable such as `name` or
+  `sid`, selectable when there are several) from which the storms to draw are chosen.
+- Track layer: "Legend (storm names)". Ticking "Show storm names in the legend" labels each track
+  line with the storm's name (from a per-storm text variable such as `name`, falling back to `sid`
+  and then to `#index`; selectable when there are several), optionally followed by the genesis
+  date as `NAME (2026-07-19)`, and lists them in a legend on the map, so the color of each track
+  can be read off. The legend's position, coordinates and font size are set in the new "Legend"
+  settings of the map mode. A new "Color per track" option draws the tracks with a qualitative
+  colormap (tab20 and others, all different up to 20 tracks) instead of the 10-color matplotlib
+  cycle. Labels and colors are reproduced in the generated script.
+- Legend: when the position is set by coordinates, a new "Anchor" option chooses which corner of
+  the legend is placed at (x, y) (default lower left, as before), so a long legend can be put
+  outside the frame top-aligned (x = 1.02, y = 1.0 with upper left). Available in every plot mode
+  that has a legend.
+- Track layer: "Arrow head at the end" puts an arrow head pointing in the direction of motion at the
+  last point of the drawn part of each track (after the threshold cut-out and mask-out), in the line's
+  color, width and opacity, with an adjustable size. Tracks with a single valid point get none. The
+  arrow heads are reproduced in the generated script.
+
+### Fixed
+
+- Opening a file whose latitude and longitude are two-dimensional auxiliary coordinates of
+  trajectories (CF `featureType = "trajectory"`, for example IBTrACS) no longer fails with
+  `could not convert string to float`. Such data is not treated as a curvilinear grid any more: the
+  map mode opens with the track and scatter layers, and the time-section mode is not offered when
+  the time coordinate is not a dimension.
+- Character (text) variables are left out of the variable lists of every plot mode, since they
+  cannot be drawn.
+- Best-track files whose longitude and latitude are ordinary variables rather than coordinates
+  (for example the RSMC Tokyo best track, or the bundled best-track sample) no longer fail with
+  `KeyError: "No variable named None"` when "Set lat/lon extent" is ticked or a polar projection
+  is chosen. The extent is now enabled by default with the range of all tracks as its initial
+  values, as for other regional data.
+
+### Changed
+
+- In the track layer, longitude and latitude variables that carry a `standard_name` (the merged
+  position `lon` / `lat` of IBTrACS) are listed first and selected by default, ahead of the
+  per-agency positions.
+- The help of "Dimension that separates tracks" in the track layer now names the longitude variable
+  and its dimensions (for example `lon(storm, date_time)`) and says which one to choose.
+
 ## 1.05.1 — 2026-11-01
 
 ### Added

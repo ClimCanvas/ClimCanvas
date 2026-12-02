@@ -1423,7 +1423,8 @@ def frame_background_ui(mode_key, x_time=None, y_time=None, *,
 
 def legend_settings_ui(mode_key):
     """「凡例」expander (「軸・ラベル・凡例」セクション内、1次元・2次元プロット共通)。"""
-    legend = {"show": True, "loc": "best", "fontsize": None, "x": None, "y": None}
+    legend = {"show": True, "loc": "best", "fontsize": None, "x": None, "y": None,
+              "anchor": "lower left"}
     with st.expander(t("凡例"), expanded=False):
         legend["show"] = st.checkbox(t("凡例を表示"), value=True,
                                      key=f"legend_show_{mode_key}")
@@ -1435,9 +1436,9 @@ def legend_settings_ui(mode_key):
             if st.checkbox(t("位置を座標で指定 (枠外も可)"), value=False,
                             key=f"legend_xy_{mode_key}",
                             help=t("axes 座標 (プロット枠の左下 0,0〜右上 1,1) で"
-                                 "**凡例の左下角**の位置を直接指定する。1 を超える値・"
-                                 "負の値で枠の外に出せる。指定中は上の「位置」"
-                                 "プリセットは使われない")):
+                                 "凡例の基準点 (既定は左下角) の位置を直接指定する。"
+                                 "1 を超える値・負の値で枠の外に出せる。指定中は上の"
+                                 "「位置」プリセットは使われない")):
                 c1, c2 = st.columns(2)
                 legend["x"] = float(c1.number_input(
                     t("x (axes 座標, 0=左 1=右)"), -1.0, 2.0, 1.02, 0.01,
@@ -1445,7 +1446,19 @@ def legend_settings_ui(mode_key):
                 legend["y"] = float(c2.number_input(
                     t("y (axes 座標, 0=下 1=上)"), -1.0, 2.0, 0.0, 0.01,
                     key=f"legend_y_{mode_key}"))
+                # 基準点 = (x, y) に置く凡例の角 (render.legend_kwargs が loc に渡す)。
+                # 枠外に長い凡例を置くときは上揃え (upper left) が便利 (2026-12-02)
+                anchor_options = ["lower left", "upper left", "upper right", "lower right",
+                                  "center left", "center right", "upper center",
+                                  "lower center", "center"]
+                legend["anchor"] = st.selectbox(
+                    t("基準点 (x, y に置く凡例の角)"), anchor_options,
+                    key=f"legend_anchor_{mode_key}",
+                    help=t("凡例のどの角 (または辺の中央) を (x, y) に置くか。lower left = "
+                           "左下角 (既定)、upper left = 左上角。枠の右外側に上揃えで置くなら "
+                           "x=1.02, y=1.0 で upper left"))
                 st.caption(t("例: x=1.02, y=0.0 → 枠の右外側 (下揃え) / "
+                           "x=1.02, y=1.0 + 基準点 upper left → 枠の右外側 (上揃え) / "
                            "x=0.0, y=-0.25 → 枠の下外側 (左揃え)"))
             legend["fontsize"] = fontsize_input(t("文字サイズ"), f"legend_fs_{mode_key}",
                                                  default=10, show_auto_hint=False)

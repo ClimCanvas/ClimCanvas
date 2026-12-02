@@ -34,7 +34,8 @@ import matplotlib.ticker as mticker
 import numpy as np
 import xarray as xr
 
-from .dataset import detect_coord_roles, horizontal_dims, is_curvilinear, lonlat_bounds
+from .dataset import (detect_coord_roles, horizontal_dims, is_curvilinear, lonlat_bounds,
+                      track_label_candidates)
 
 PROJECTIONS = ["PlateCarree", "Robinson", "EqualEarth", "NorthPolarStereo",
                "SouthPolarStereo", "Orthographic", "LambertConformal"]
@@ -94,6 +95,10 @@ class RenderError(ValueError):
             "Cannot draw the map scatter: variable {var!r} still has "
             "unfixed dimension(s) {dims} ({n_values} values for {n_points} "
             "point(s)). Fix the remaining dimensions (e.g. select a time).",
+        "track_threshold_len_mismatch":
+            "Threshold variable {var!r} has {n_values} value(s) but the track "
+            "has {n_points} point(s); choose a variable with the same "
+            "dimensions as the longitude variable",
         "constant_value":
             "The values are constant (min = max = {vmin:g}); equally "
             "spaced pcolormesh levels cannot be determined automatically. "
@@ -580,15 +585,16 @@ def legend_kwargs(legend_cfg: dict) -> dict:
     """凡例 (ax.legend) の kwargs を解決する (render/scriptgen 共用)。
 
     x/y (axes 座標) が両方指定されていれば bbox_to_anchor で位置を直接指定する
-    (枠外も可)。基準点は凡例の**左下角**に固定 (loc="lower left"、プリセットの
-    loc は座標指定時には使わない)。
+    (枠外も可)。そのとき loc には基準点 anchor (凡例のどの角を (x, y) に置くか。
+    既定 "lower left" = 左下角、旧設定のキー無しも同じ) を渡し、プリセットの loc は
+    使わない。
     """
     kw = {"loc": legend_cfg.get("loc", "best")}
     if legend_cfg.get("fontsize"):
         kw["fontsize"] = legend_cfg["fontsize"]
     if legend_cfg.get("x") is not None and legend_cfg.get("y") is not None:
         kw["bbox_to_anchor"] = (float(legend_cfg["x"]), float(legend_cfg["y"]))
-        kw["loc"] = "lower left"
+        kw["loc"] = legend_cfg.get("anchor") or "lower left"
     return kw
 
 
@@ -3534,6 +3540,11 @@ def _render_horizontal_map(fig, panel: dict, datasets: dict[str, xr.Dataset],
     if map_cfg.get("frame_width") is not None:
         ax.spines["geo"].set_linewidth(float(map_cfg["frame_width"]))
 
+    # 凡例 (トラックのストーム名。docs/track_legend_plan.md)。凡例を使うレイヤーが
+    # 無ければ ax.legend を呼ばない (既存の図は不変)。scriptgen.map_panel と 1 対 1
+    if map_legend_active(panel):
+        _draw_legend(ax, None, panel.get("legend", {}))
+
     _finish_panel(ax, panel)
     match_colorbars_to_axes(fig, ax, cbars)
     return ax
@@ -5377,6 +5388,20 @@ def _draw_map_scatter(fig, ax, panel: dict, layer: dict, datasets: dict):
     return cbar
 
 
+def track_genesis_times(ds, layer: dict, time_var: str):
+    """各ストームの発生時刻 (時刻変数の最初の有効時刻) を datetime64 配列で返す
+    (NaT = 時刻が全欠損のストーム)。
+
+    ストーム次元以外の次元で min を取る (`da.min(others, skipna=True)`)。1 本もの
+    (storm_dim が None) なら全次元の min で 0 次元。render/scriptgen 共通ロジック
+    (発生年・月の選択と凡例の発生日)。
+    """
+    da = ds[time_var]
+    others = [d for d in da.dims if d != layer.get("storm_dim")]
+    gen = da.min(others, skipna=True) if others else da
+    return gen.values
+
+
 def track_genesis_year_month(ds, layer: dict):
     """各ストームの発生時刻 (時刻変数の最初の有効時刻) から (有効, 年, 月) を返す。
 
@@ -5384,17 +5409,155 @@ def track_genesis_year_month(ds, layer: dict):
     年・月は numpy の datetime64[Y]/[M] キャスト経由で取り出す (NaT はガベージ値
     になるが有効フラグで除外される)。
     """
-    da = ds[layer["time_var"]]
-    others = [d for d in da.dims if d != layer["storm_dim"]]
-    gen = da.min(others, skipna=True) if others else da
-    vals = gen.values
+    vals = track_genesis_times(ds, layer, layer["time_var"])
     ok = ~np.isnat(vals)
     yr = vals.astype("datetime64[Y]").astype(int) + 1970
     mo = vals.astype("datetime64[M]").astype(int) % 12 + 1
     return ok, yr, mo
 
 
-def track_storm_indices(layer: dict, datasets: dict) -> list:
+def track_time_var(ds, layer: dict) -> str | None:
+    """凡例の発生日に使う時刻変数の名前を返す (render/scriptgen/UI 共用)。
+
+    layer["time_var"] があればそれ (発生年・月の選択と同じ変数)。無ければ経度と同じ
+    次元を持つ datetime64 変数のうちファイル順で最初のもの (IBTrACS / RSMC Tokyo の
+    `time(storm, date_time)`)。見つからなければ None (発生日は付けない)。
+    """
+    tv = layer.get("time_var")
+    if tv and tv in ds.variables:
+        return tv
+    lon_dims = ds[layer["lon_var"]].dims
+    return next((str(n) for n, v in ds.variables.items()
+                 if v.dims == lon_dims and np.issubdtype(v.dtype, np.datetime64)),
+                None)
+
+
+def track_legend_label_vars(ds, layer: dict, idx) -> list[str]:
+    """凡例のラベルに試す変数の並び (layer["legend"]["label_var"] → 残りの候補)。
+
+    label_var が None か無効なら track_label_candidates の順 (name → sid → …)。
+    scriptgen も同じ並びでスクリプト内のフォールバック式を組む。
+    """
+    sdim = None if idx is None else layer.get("storm_dim")
+    cands = track_label_candidates(ds, sdim)
+    lv = (layer.get("legend") or {}).get("label_var")
+    if lv and lv in cands:
+        return [lv] + [c for c in cands if c != lv]
+    return cands
+
+
+def _track_text(v) -> str:
+    """文字列変数の 1 要素を str にする (bytes は decode、前後の空白を除く)。"""
+    if isinstance(v, (bytes, np.bytes_)):
+        return v.decode("utf-8", "replace").strip()
+    return str(v).strip()
+
+
+def track_storm_label(ds, layer: dict, idx, time_var: str | None = None) -> str:
+    """トラック 1 本の凡例ラベル (docs/track_legend_plan.md)。scriptgen.track_layer と 1 対 1。
+
+    track_legend_label_vars の変数を順に見て最初の空でない値 (bytes は decode、前後の
+    空白を除く) を名前にする。どれも空なら "#index" (1 本ものは "track")。
+    layer["legend"]["with_date"] なら発生日 (track_genesis_times の値、YYYY-MM-DD) を
+    " (2026-07-19)" の形で付ける (時刻変数が無い・NaT なら付けない)。
+    idx は isel の index (1 本ものは None)。
+    """
+    k = 0 if idx is None else int(idx)
+    text = ""
+    for var in track_legend_label_vars(ds, layer, idx):
+        text = _track_text(np.ravel(ds[var].values)[k])
+        if text:
+            break
+    if not text:
+        text = "track" if idx is None else f"#{idx}"
+    if (layer.get("legend") or {}).get("with_date", True):
+        tv = time_var or track_time_var(ds, layer)
+        if tv is not None:
+            gen = np.ravel(track_genesis_times(ds, layer, tv))[k]
+            if not np.isnat(gen):
+                text += " (" + np.datetime_as_string(gen, unit="D") + ")"
+    return text
+
+
+def track_color_cycle(style: dict, n: int):
+    """color=None のときのトラック毎の色 (style.color_cycle がカラーマップ名のとき)。
+
+    描く本数 n で 0〜1 を等間隔に取った RGBA 配列 (n, 4) を返す
+    (`plt.get_cmap(name)(np.linspace(0, 1, n))`、scriptgen と同じ式)。color (単色)
+    が指定されているか color_cycle が None なら None (matplotlib のカラーサイクル)。
+    """
+    name = style.get("color_cycle")
+    if not name or style.get("color") or n <= 0:
+        return None
+    return plt.get_cmap(name)(np.linspace(0, 1, n))
+
+
+def map_legend_active(panel: dict) -> bool:
+    """地図パネルに凡例を描くか = 凡例を使うレイヤー (トラックの legend.show) があるか。
+
+    render/scriptgen 共用。False のときは ax.legend を呼ばない (凡例の無い既存の図・
+    スクリプトは不変)。panel["legend"]["show"] の on/off はその上で _draw_legend が見る。
+    """
+    return any(ly.get("kind") == "track" and (ly.get("legend") or {}).get("show")
+               for ly in panel.get("layers", []))
+
+
+def track_threshold_config(layer: dict) -> dict | None:
+    """トラックの閾値条件 (layer["threshold"]) が有効ならその dict、無効なら None。
+
+    有効 = variable と value が両方ある。旧設定 (キー無し) は無効。
+    render / scriptgen / UI で共用する判定の入口。
+    """
+    th = layer.get("threshold") or {}
+    if not th.get("variable") or th.get("value") is None:
+        return None
+    return th
+
+
+def track_threshold_window(values, op: str, value: float,
+                           end: str | None = None,
+                           end_value: float | None = None) -> tuple[int, int]:
+    """1 本分の条件変数の配列から、描く区間 [i0, i1) を返す (純関数、numpy だけ)。
+
+    op = "ge" なら「閾値以上」、"le" なら「閾値以下」が条件。
+      - i0 = 有限値で条件を初めて満たす index。満たす点が無ければ n (何も描かない)
+      - i1 = end が "until_fail" のとき、i0 より後で有限値が終了閾値 (end_value、
+        None なら value) の条件を満たさなくなった (ge: 未満 / le: 超) 最初の index
+        (その点は含めない)。無ければ n。それ以外 (track_end) は n
+    欠損 (NaN) は開始・終了のどちらの判定にも使わない (IBTrACS の wmo_wind は
+    3 時間値の半分が欠損で、欠損を「満たさない」と扱うと最初の欠損で切れる)。
+    scriptgen は同じ式を numpy の行として emit する (1 対 1)。
+    """
+    v = np.asarray(values, dtype=float).ravel()
+    n = int(v.size)
+    fin = np.isfinite(v)
+    val = float(value)
+    hit = fin & ((v >= val) if op == "ge" else (v <= val))
+    i0 = int(np.argmax(hit)) if hit.any() else n
+    if end == "until_fail":
+        ev = val if end_value is None else float(end_value)
+        fail = fin & ((v < ev) if op == "ge" else (v > ev))
+        fail[:i0 + 1] = False
+        i1 = int(np.argmax(fail)) if fail.any() else n
+    else:
+        i1 = n
+    return i0, i1
+
+
+def track_storm_pick(layer: dict) -> list[int] | None:
+    """個別に選んだストームの isel index (layer["storm_pick"]) を int のリストで返す。
+
+    None (キー無し・旧設定を含む) = 個別選択なし。render / scriptgen / UI で共用。
+    """
+    pick = layer.get("storm_pick")
+    if pick is None:
+        return None
+    return [int(i) for i in pick]
+
+
+def track_storm_indices(layer: dict, datasets: dict,
+                        apply_threshold: bool = True,
+                        apply_pick: bool = True) -> list:
     """トラックレイヤーが描くストームの isel インデックス一覧を返す。
 
     storm_dim が無い (1本もの) なら [None]。選択は2方式:
@@ -5402,12 +5565,42 @@ def track_storm_indices(layer: dict, datasets: dict) -> list:
         範囲内のストーム。month_range は m0 > m1 で年またぎ (11→3 等)
       - index 範囲 (storm_range=[lo, hi]、両端含む・データ範囲にクリップ)。
         None なら全ストーム
+    その結果に閾値条件 (layer["threshold"]、track_threshold_config) を AND する:
+    条件変数が閾値以上 (以下) の有限値を一度でも持つストームだけ残す
+    (`(da >= value).any(others)`。NaN との比較は False なので欠損は無視され、
+    全欠損のストームは落ちる)。最後に個別選択 (layer["storm_pick"]、
+    track_storm_pick) を AND する (候補に無い index は無視、[] なら何も描かない)。
+    apply_threshold=False / apply_pick=False でその前の選択を返す (scriptgen が
+    スクリプト内で閾値条件・個別選択を計算する土台に使う)。
+    1 本もので条件を満たす点が無ければ [] (何も描かない。個別選択は無視)。
     render/scriptgen/UI (選択本数の表示) で共用。
     """
     ds = datasets[layer["dataset_id"]]
     sdim = layer.get("storm_dim")
+    th = track_threshold_config(layer) if apply_threshold else None
     if not sdim or sdim not in ds[layer["lon_var"]].dims:
+        if th is not None:
+            i0, i1 = track_threshold_window(ds[th["variable"]].values,
+                                            th["op"], th["value"])
+            if i0 >= i1:
+                return []
         return [None]
+    idxs = _track_base_indices(ds, layer, sdim)
+    if th is not None and idxs:
+        da = ds[th["variable"]]
+        others = [d for d in da.dims if d != sdim]
+        val = float(th["value"])
+        ok_th = ((da >= val) if th["op"] == "ge" else (da <= val)).any(others).values
+        idxs = [i for i in idxs if bool(ok_th[i])]
+    pick = track_storm_pick(layer) if apply_pick else None
+    if pick is not None:
+        keep = set(pick)
+        idxs = [i for i in idxs if i in keep]
+    return idxs
+
+
+def _track_base_indices(ds, layer: dict, sdim: str) -> list:
+    """閾値条件を掛ける前のストーム選択 (発生年・月 → index 範囲 → 全部)。"""
     n = int(ds.sizes[sdim])
     tv = layer.get("time_var")
     yr_rng = layer.get("year_range")
@@ -5455,6 +5648,21 @@ def track_arrays(layer: dict, datasets: dict, idx):
     lat = _take(layer["lat_var"])
     pts = layer["style"].get("points") or {}
     val = _take(pts["variable"], pts) if pts.get("variable") else None
+    # 閾値条件による区間の切り出し (maskout より前。docs/track_threshold_plan.md)
+    th = track_threshold_config(layer)
+    if th is not None:
+        tv = _take(th["variable"])
+        if tv.size != lon.size:
+            raise RenderError("track_threshold_len_mismatch", var=th["variable"],
+                              n_values=int(tv.size), n_points=int(lon.size))
+        i0, i1 = track_threshold_window(tv, th["op"], th["value"],
+                                        th.get("end"), th.get("end_value"))
+        pos = np.arange(tv.size)
+        tk = (pos >= i0) & (pos < i1)
+        lon = np.where(tk, lon, np.nan)
+        lat = np.where(tk, lat, np.nan)
+        if val is not None:
+            val = np.where(tk, val, np.nan)
     mo = layer["style"].get("maskout") or {}
     below, above = mo.get("below"), mo.get("above")
     if mo.get("variable") and (below is not None or above is not None):
@@ -5489,6 +5697,59 @@ def track_line_kwargs(style: dict) -> dict:
     return kw
 
 
+TRACK_ARROW_ZORDER = 3  # 先端の矢じり。線 (2) と観測点 (1 / 1.5) より上、記号の注記と同じ
+
+
+def track_arrow_on(style: dict) -> bool:
+    """先端の矢じり (style.arrow.show) が on か。旧設定 (キー無し) は off。"""
+    return bool((style.get("arrow") or {}).get("show"))
+
+
+def track_tip_points(lon, lat):
+    """矢じりの向きを決める最後の 2 つの有効点 (lon2, lat2) を返す (render/scriptgen 共通ロジック)。
+
+    有効 = lon と lat がともに有限。閾値の切り出し・maskout の後の配列を渡すので、描いた
+    区間の終点になる。有効点が 2 つ未満なら None (矢じりを付けない)。
+    """
+    ok = np.isfinite(lon) & np.isfinite(lat)
+    if ok.sum() < 2:
+        return None
+    return lon[ok][-2:], lat[ok][-2:]
+
+
+def track_arrow_props(style: dict) -> dict:
+    """先端の矢じり (ax.annotate の arrowprops) の色以外の kwargs (render/scriptgen 共用)。
+
+    色は描いた線 (ln.get_color()) から取るので呼び出し側が足す。太さ・透明度は線と同じ。
+    shrinkA/B = 0 で矢じりの先端を終点にぴったり置く。
+    """
+    arrow = style.get("arrow") or {}
+    return {
+        "arrowstyle": "-|>",
+        "mutation_scale": float(arrow.get("size", 12.0)),
+        "lw": float(style.get("linewidth", 1.5)),
+        "alpha": float(style.get("alpha", 1.0)),
+        "shrinkA": 0,
+        "shrinkB": 0,
+    }
+
+
+def _draw_track_arrow(ax, ln, lon, lat, props: dict) -> None:
+    """トラック 1 本の終点に進行方向の矢じりを描く (scriptgen.track_layer の emit と 1 対 1)。
+
+    最後の 2 つの有効点を地図の投影面 (ax.projection) に移し、その向きで annotate の矢印を
+    data 座標 (= 投影座標) に置く。投影の外 (inf / NaN) や 2 点が同じ位置 (停滞) なら描かない。
+    """
+    tip = track_tip_points(lon, lat)
+    if tip is None:
+        return
+    p = ax.projection.transform_points(ccrs.PlateCarree(), tip[0], tip[1])
+    if np.isfinite(p[:, :2]).all() and (p[0, :2] != p[1, :2]).any():
+        ax.annotate("", xy=tuple(p[1, :2]), xytext=tuple(p[0, :2]),
+                    arrowprops=dict(props, color=ln.get_color()),
+                    zorder=TRACK_ARROW_ZORDER)
+
+
 def track_point_kwargs(pts: dict, foreground: bool = False) -> dict:
     """トラックの観測点 (ax.scatter) の色以外の kwargs (render/scriptgen 共用)。
     foreground (陸を前景に描く地図) では点を陸の上に出す (線は zorder 2 で元から上)。"""
@@ -5514,10 +5775,26 @@ def _draw_track(fig, ax, panel: dict, layer: dict, datasets: dict):
     show_pts = bool(pts.get("show", True))
     land_fg = panel_land_foreground(panel)
     line_kw = track_line_kwargs(style)
+    idxs = track_storm_indices(layer, datasets)
+    # 凡例のラベル (docs/track_legend_plan.md) とトラック毎の色 (color_cycle)
+    ds = datasets[layer["dataset_id"]]
+    legend_on = bool((layer.get("legend") or {}).get("show"))
+    tv = track_time_var(ds, layer) if legend_on else None
+    colors = track_color_cycle(style, len(idxs))
+    arrow_on = track_arrow_on(style)
+    arrow_props = track_arrow_props(style) if arrow_on else None
     lons, lats, vals = [], [], []
-    for idx in track_storm_indices(layer, datasets):
+    for k, idx in enumerate(idxs):
         lon, lat, val = track_arrays(layer, datasets, idx)
-        ax.plot(lon, lat, transform=ccrs.Geodetic(), **line_kw)
+        kw = dict(line_kw)
+        if colors is not None:
+            kw["color"] = colors[k]
+        if legend_on:
+            kw["label"] = track_storm_label(ds, layer, idx, tv)
+        ln, = ax.plot(lon, lat, transform=ccrs.Geodetic(), **kw)
+        if arrow_on:
+            # 先端の矢じり (docs/track_arrow_plan.md)。色は描いた線から取る
+            _draw_track_arrow(ax, ln, lon, lat, arrow_props)
         if show_pts:
             lons.append(lon[::every])
             lats.append(lat[::every])

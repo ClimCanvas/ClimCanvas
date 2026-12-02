@@ -2687,10 +2687,246 @@ def test_track_render_matches_script(tmp_path):
     path = str(tmp_path / "besttrack.nc")
     create_track_dataset(path)
     for cfg in (_track_config(), _track_single_color_config(),
-                _track_year_month_config(), _track_land_foreground_config()):
+                _track_year_month_config(), _track_land_foreground_config(),
+                _track_threshold_config("track_end"),
+                _track_threshold_config("until_fail"),
+                _track_threshold_with_year_filter_config(),
+                _track_storm_pick_config(), _track_storm_pick_index_mode_config()):
         _assert_multi_dataset_match(
             cfg, dataset_paths={"ds0": path}, dataset_renames={},
             tmp_path=tmp_path)
+
+
+def _track_threshold_config(end):
+    """トラック: 閾値条件 (wind 80 kt 以上に達したストームだけ、達した点から)。
+
+    end = "track_end" は最後まで、"until_fail" は 60 kt 未満になる手前まで (終了閾値を
+    別指定)。index 範囲 (0〜7) を土台にした _tr_ok 経路と、_emit_track_body の切り出し行を
+    検証する (docs/track_threshold_plan.md)。
+    """
+    panel = mc_config.default_panel()
+    panel["title"] = f"tracks reaching 80 kt ({end})"
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "threshold": {"variable": "wind", "op": "ge", "value": 80.0,
+                             "end": end,
+                             "end_value": 60.0 if end == "until_fail" else None}})
+    tr["style"].update({"linewidth": 1.8})
+    tr["style"]["points"].update({"variable": "wind", "size": 14.0,
+                                  "cmap": "plasma", "vmin": 40.0, "vmax": 120.0})
+    tr["style"]["points"]["colorbar"].update({"label": "wind [kt]"})
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _track_storm_pick_config():
+    """トラック: 発生年・月 (2024 年 = index 2, 3, 4) の候補から個別に選ぶ ([4, 2])。
+
+    発生年・月の _tr_ok に np.isin を重ねる経路 (docs/track_storm_pick_plan.md)。
+    """
+    panel = mc_config.default_panel()
+    panel["title"] = "picked storms among 2024 tracks"
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "time_var": "time", "year_range": [2024, 2024],
+               "storm_pick": [4, 2]})
+    tr["style"]["points"].update({"variable": "wind", "size": 14.0,
+                                  "cmap": "viridis"})
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _track_storm_pick_index_mode_config():
+    """トラック: index 範囲 (0〜7) + 閾値条件 (wind 80 kt 以上 = 0, 5, 6, 7) + 個別選択 ([5, 7, 1])。
+
+    index 範囲を _tr_ok の土台にして閾値と np.isin を重ねる経路。1 は閾値で落ちる。
+    """
+    panel = mc_config.default_panel()
+    panel["title"] = "picked storms (index mode + threshold)"
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "storm_range": [0, 7],
+               "threshold": {"variable": "wind", "op": "ge", "value": 80.0,
+                             "end": "track_end", "end_value": None},
+               "storm_pick": [5, 7, 1]})
+    tr["style"].update({"color": "#2ca02c", "linewidth": 2.0})
+    tr["style"]["points"].update({"show": False})
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _track_threshold_with_year_filter_config():
+    """トラック: 発生年フィルタ (2024 年 = index 2, 3, 4) と閾値条件 (pres 925 hPa 以下 = index 3
+    だけ、995 hPa 超になる手前まで) の AND。
+
+    発生年・月の _tr_ok に閾値条件を重ねる経路 + le (以下) の比較 + maskout との併用。
+    """
+    panel = mc_config.default_panel()
+    panel["title"] = "2024 tracks reaching 925 hPa"
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "time_var": "time", "year_range": [2024, 2024],
+               "threshold": {"variable": "pres", "op": "le", "value": 925.0,
+                             "end": "until_fail", "end_value": 995.0}})
+    tr["style"].update({"linewidth": 2.0, "color": "#d62728"})
+    tr["style"]["maskout"] = {"variable": "wind", "below": 35.0, "above": None}
+    tr["style"]["points"].update({"show": False})
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _track_legend_config():
+    """トラック: 凡例 (名前 + 発生日、既定) + tab20 の色 + 発生年フィルタ (_tr_ok 経路)。
+
+    パネルの凡例設定 (位置・文字サイズ) も非既定にする (docs/track_legend_plan.md)。
+    """
+    panel = mc_config.default_panel()
+    panel["title"] = "2024 tracks with legend (tab20)"
+    panel["legend"].update({"loc": "upper left", "fontsize": 7})
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "time_var": "time", "year_range": [2024, 2024]})
+    tr["legend"]["show"] = True
+    tr["style"]["color_cycle"] = "tab20"
+    tr["style"]["points"].update({"variable": "wind", "size": 10.0})
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _track_legend_index_mode_config():
+    """トラック: index 範囲 (range ループ) + 凡例 (名前だけ、sid をラベルに指定) + 単色。
+
+    単色でも凡例を出せる (要決定 5)。発生日なし (with_date=False)。凡例の位置は座標指定で
+    基準点を左上角 (anchor = upper left、枠の右外側に上揃え) にする。
+    """
+    panel = mc_config.default_panel()
+    panel["title"] = "tracks 2-5 with legend (sid, single color)"
+    panel["legend"].update({"x": 1.02, "y": 1.0, "anchor": "upper left", "fontsize": 8})
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "storm_range": [2, 5]})
+    tr["legend"].update({"show": True, "label_var": "sid", "with_date": False})
+    tr["style"].update({"color": "#1f77b4", "linewidth": 2.0})
+    tr["style"]["points"].update({"show": False})
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _track_legend_single_config():
+    """トラック: 1 本もの (storm_dim 無し) + 凡例 (名前 + 発生日) + color_cycle。"""
+    panel = mc_config.default_panel()
+    panel["title"] = "single track with legend"
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat"})
+    tr["legend"]["show"] = True
+    tr["style"]["color_cycle"] = "Set2"
+    tr["style"]["points"].update({"show": False})
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _write_track_legend_files(tmp_path):
+    """凡例テスト用のベストトラック 2 ファイル (path_multi, path_single) を書く。
+
+    path_multi: 合成サンプルの name を NC_CHAR (bytes、読むと ``|S8``) にして 2 本を無名
+    (空文字) にし、sid (``2401`` …) を追加する → name → sid のフォールバックと bytes の
+    decode を検証する (IBTrACS の構造)。path_single: ストーム 3 だけを取り出した 1 本もの。
+    """
+    from scripts.make_sample_track_data import create_track_dataset
+
+    src = str(tmp_path / "besttrack_src.nc")
+    create_track_dataset(src)
+    with mc_dataset.open_dataset(src) as ds:
+        names = [str(v) for v in ds["name"].values]
+        names[2] = ""
+        names[4] = ""
+        multi = ds.load().copy()
+        multi["name"] = ("storm", np.array(names, dtype="S8"))
+        multi["sid"] = ("storm", np.array([f"24{i + 1:02d}" for i in range(ds.sizes["storm"])]))
+        single = ds.isel(storm=3).load().copy()
+    path_multi = str(tmp_path / "besttrack_bytes.nc")
+    path_single = str(tmp_path / "besttrack_single.nc")
+    multi.to_netcdf(path_multi)
+    single.to_netcdf(path_single)
+    return path_multi, path_single
+
+
+def _track_arrow_config():
+    """トラック: 先端の矢じり + カラーサイクル (tab20) + 凡例 + 発生年フィルタ
+    (線の色を `_ln.get_color()` から取る経路。docs/track_arrow_plan.md)。"""
+    cfg = _track_legend_config()
+    cfg["panels"][0]["title"] = "2024 tracks with arrow heads (tab20)"
+    cfg["panels"][0]["layers"][0]["style"]["arrow"] = {"show": True, "size": 14.0}
+    return cfg
+
+
+def _track_arrow_trimmed_config():
+    """トラック: 単色 + 閾値 until_fail + maskout + 観測点なし + 矢じり。
+
+    矢じりは切り出し・maskout の後の終点に付く。index 範囲 (range ループ) の経路。
+    """
+    panel = mc_config.default_panel()
+    panel["title"] = "trimmed tracks with arrow heads"
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "storm_range": [0, 7],
+               "threshold": {"variable": "wind", "op": "ge", "value": 60.0,
+                             "end": "until_fail", "end_value": 50.0}})
+    tr["style"].update({"color": "#9467bd", "linewidth": 2.0, "alpha": 0.8})
+    tr["style"]["maskout"] = {"variable": "wind", "below": 35.0, "above": None}
+    tr["style"]["points"].update({"show": False})
+    tr["style"]["arrow"] = {"show": True, "size": 10.0}
+    panel["layers"] = [tr]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _track_arrow_single_config():
+    """トラック: 1 本もの (storm_dim 無し) + 矢じり (インデント無しの経路)。"""
+    cfg = _track_legend_single_config()
+    cfg["panels"][0]["title"] = "single track with arrow head"
+    cfg["panels"][0]["layers"][0]["style"]["arrow"] = {"show": True, "size": 12.0}
+    return cfg
+
+
+def test_track_arrow_render_matches_script(tmp_path):
+    """トラックの先端の矢じりの render と scriptgen が一致する (ルール1。docs/track_arrow_plan.md)。"""
+    path_multi, path_single = _write_track_legend_files(tmp_path)
+    for cfg in (_track_arrow_config(), _track_arrow_trimmed_config()):
+        _assert_multi_dataset_match(
+            cfg, dataset_paths={"ds0": path_multi}, dataset_renames={},
+            tmp_path=tmp_path)
+    _assert_multi_dataset_match(
+        _track_arrow_single_config(), dataset_paths={"ds0": path_single},
+        dataset_renames={}, tmp_path=tmp_path)
+
+
+def test_track_legend_render_matches_script(tmp_path):
+    """トラックの凡例 (ストーム名 + 発生日、tab20 の色) の render と scriptgen が一致する
+    (ルール1。docs/track_legend_plan.md)。"""
+    path_multi, path_single = _write_track_legend_files(tmp_path)
+    for cfg in (_track_legend_config(), _track_legend_index_mode_config()):
+        _assert_multi_dataset_match(
+            cfg, dataset_paths={"ds0": path_multi}, dataset_renames={},
+            tmp_path=tmp_path)
+    _assert_multi_dataset_match(
+        _track_legend_single_config(), dataset_paths={"ds0": path_single},
+        dataset_renames={}, tmp_path=tmp_path)
 
 
 def _vector_cmap_config():

@@ -113,6 +113,14 @@ from .render import (
     track_line_kwargs,
     track_point_kwargs,
     track_storm_indices,
+    track_storm_pick,
+    track_threshold_config,
+    track_legend_label_vars,
+    track_time_var,
+    map_legend_active,
+    track_arrow_on,
+    track_arrow_props,
+    TRACK_ARROW_ZORDER,
     violin_kwargs,
     resolve_cmap,
     resolve_discrete_levels,
@@ -1403,6 +1411,11 @@ class _ScriptBuilder:
         if map_cfg.get("frame_width") is not None:
             body.append(f"ax.spines['geo'].set_linewidth({float(map_cfg['frame_width'])!r})")
 
+        # 凡例 (トラックのストーム名。render._render_horizontal_map と 1 対 1)。
+        # 凡例を使うレイヤーが無ければ emit しない (既存のスクリプトは不変)
+        if map_legend_active(panel):
+            self._legend_lines(panel.get("legend", {}))
+
         self._finish_panel_lines(panel)
         self._match_colorbar_lines()
 
@@ -2211,15 +2224,53 @@ class _ScriptBuilder:
         stride = f"[::{every}]" if every != 1 else ""
         land_fg = panel_land_foreground(panel)
         line_kw = _fmt_kwargs_inline(track_line_kwargs(style))
+        # idxs = 最終的に描くストーム (閾値条件込み。空なら nothing drawn)。
+        # base_idxs = 閾値条件の前の選択 = スクリプト内の _tr_ok の土台 (index 範囲)。
+        # 閾値条件そのものはスクリプト内で計算して重ねる (render.track_storm_indices と同じ式)
         idxs = track_storm_indices(layer, datasets)
+        base_idxs = track_storm_indices(layer, datasets, apply_threshold=False,
+                                        apply_pick=False)
         sdim = layer.get("storm_dim")
-        multi = not (len(idxs) == 1 and idxs[0] is None)
+        multi = not (len(base_idxs) == 1 and base_idxs[0] is None)
+        th = track_threshold_config(layer)
+        pick = track_storm_pick(layer) if multi else None
+        # 凡例のラベル (render.track_storm_label と 1 対 1。docs/track_legend_plan.md) と
+        # トラック毎の色 (style.color_cycle = カラーマップ名。render.track_color_cycle)
+        lg = layer.get("legend") or {}
+        legend_on = bool(lg.get("show"))
+        label_vars = (track_legend_label_vars(ds, layer, 0 if multi else None)
+                      if legend_on else [])
+        tv_date = (track_time_var(ds, layer)
+                   if legend_on and lg.get("with_date", True) else None)
+        cycle = style.get("color_cycle") if not style.get("color") else None
+        arrow_on = track_arrow_on(style)
 
         def _take_expr(var, isel):
             expr = f"{dsid}[{var!r}]"
             if isel and sdim in ds[var].dims:
                 expr += f".isel({sdim}=_si)"
             return expr
+
+        def _emit_gen(tv):
+            """各ストームの発生時刻 _tr_gen (render.track_genesis_times と同じ式) を emit する。"""
+            others = [d for d in ds[tv].dims if d != sdim]
+            if others:
+                body.append(f"_tr_gen = {dsid}[{tv!r}].min({others!r}, skipna=True)")
+            else:
+                body.append(f"_tr_gen = {dsid}[{tv!r}]")
+
+        def _emit_label_setup(emit_gen):
+            """凡例ラベルの材料 (名前の候補ごとの文字列リスト、発生日なら _tr_gen) を emit する。"""
+            if not legend_on:
+                return
+            body.append("# legend labels: first non-empty of the name variables "
+                        "(bytes decoded, stripped), else '#index'")
+            for j, var in enumerate(label_vars):
+                body.append(f"_tr_lab{j} = [(_v.decode('utf-8', 'replace') "
+                            "if isinstance(_v, bytes) else str(_v)).strip() "
+                            f"for _v in np.ravel({dsid}[{var!r}].values)]")
+            if tv_date is not None and emit_gen:
+                _emit_gen(tv_date)
 
         mo = style.get("maskout") or {}
         mo_below, mo_above = mo.get("below"), mo.get("above")
@@ -2241,6 +2292,33 @@ class _ScriptBuilder:
                     body.append(f"{indent}{vt}")
                 body.append(f"{indent}_val = np.asarray(_v.values, "
                             "dtype=float).ravel()")
+            if th is not None:
+                # render.track_threshold_window と同じ式 (開始 _i0 / 終了 _i1、
+                # 欠損は判定に使わない)。maskout より前に適用
+                cmp_hit = ">=" if th["op"] == "ge" else "<="
+                cmp_fail = "<" if th["op"] == "ge" else ">"
+                body.append(f"{indent}_tv = np.asarray("
+                            f"{_take_expr(th['variable'], isel)}.values, "
+                            "dtype=float).ravel()")
+                body.append(f"{indent}_hit = np.isfinite(_tv) & (_tv {cmp_hit} "
+                            f"{float(th['value'])!r})")
+                body.append(f"{indent}_i0 = int(np.argmax(_hit)) if _hit.any() "
+                            "else _tv.size")
+                if th.get("end") == "until_fail":
+                    ev = th["value"] if th.get("end_value") is None else th["end_value"]
+                    body.append(f"{indent}_fail = np.isfinite(_tv) & (_tv {cmp_fail} "
+                                f"{float(ev)!r})")
+                    body.append(f"{indent}_fail[:_i0 + 1] = False")
+                    body.append(f"{indent}_i1 = int(np.argmax(_fail)) if _fail.any() "
+                                "else _tv.size")
+                else:
+                    body.append(f"{indent}_i1 = _tv.size")
+                body.append(f"{indent}_tk = (np.arange(_tv.size) >= _i0) "
+                            "& (np.arange(_tv.size) < _i1)")
+                body.append(f"{indent}_lon = np.where(_tk, _lon, np.nan)")
+                body.append(f"{indent}_lat = np.where(_tk, _lat, np.nan)")
+                if show_pts and use_val:
+                    body.append(f"{indent}_val = np.where(_tk, _val, np.nan)")
             if use_maskout:
                 # render.track_arrays の maskout と同条件・同順
                 body.append(f"{indent}_mv = np.asarray("
@@ -2256,10 +2334,43 @@ class _ScriptBuilder:
                 body.append(f"{indent}_lat = np.where(_keep, _lat, np.nan)")
                 if show_pts and use_val:
                     body.append(f"{indent}_val = np.where(_keep, _val, np.nan)")
-            body.append(f"{indent}ax.plot(_lon, _lat, {line_kw}, "
-                        "transform=ccrs.Geodetic())")
+            extra = ""
+            if cycle:
+                extra += ", color=_tr_colors[_k]" if isel else ", color=_tr_colors[0]"
+            if legend_on:
+                # render.track_storm_label と同じ規則: 候補を順に試し、空なら '#index'
+                # (1 本ものは 'track')、with_date なら " (YYYY-MM-DD)" を付ける
+                ix = "_si" if isel else "0"
+                parts = [f"_tr_lab{j}[{ix}]" for j in range(len(label_vars))]
+                parts.append("f'#{_si}'" if isel else "'track'")
+                body.append(f"{indent}_lab = " + " or ".join(parts))
+                if tv_date is not None:
+                    gen = "_tr_gen.values[_si]" if isel else "np.ravel(_tr_gen.values)[0]"
+                    body.append(f"{indent}_g = {gen}")
+                    body.append(f"{indent}if not np.isnat(_g): _lab += ' (' + "
+                                "np.datetime_as_string(_g, unit='D') + ')'")
+                extra += ", label=_lab"
+            if arrow_on:
+                # 先端の矢じり (render._draw_track_arrow と 1 対 1。docs/track_arrow_plan.md)。
+                # 線を _ln で受けて色を引き継ぐ。最後の 2 つの有効点を投影面に移し、有限で
+                # 異なる (停滞でない) ときだけ annotate の矢印を data (投影) 座標に置く
+                body.append(f"{indent}_ln, = ax.plot(_lon, _lat, {line_kw}, "
+                            f"transform=ccrs.Geodetic(){extra})")
+                body.append(f"{indent}_ok = np.isfinite(_lon) & np.isfinite(_lat)")
+                body.append(f"{indent}if _ok.sum() >= 2:")
+                body.append(f"{indent}    _p = ax.projection.transform_points("
+                            "ccrs.PlateCarree(), _lon[_ok][-2:], _lat[_ok][-2:])")
+                body.append(f"{indent}    if np.isfinite(_p[:, :2]).all() "
+                            "and (_p[0, :2] != _p[1, :2]).any():")
+                body.append(f"{indent}        ax.annotate('', xy=tuple(_p[1, :2]), "
+                            "xytext=tuple(_p[0, :2]), "
+                            f"arrowprops=dict({_fmt_kwargs_inline(track_arrow_props(style))}, "
+                            f"color=_ln.get_color()), zorder={TRACK_ARROW_ZORDER!r})")
+            else:
+                body.append(f"{indent}ax.plot(_lon, _lat, {line_kw}, "
+                            f"transform=ccrs.Geodetic(){extra})")
 
-        if multi and not idxs:
+        if not idxs:
             body.append("# Tracks: nothing drawn (no tracks match the selection)")
             body.append("")
             return
@@ -2269,13 +2380,7 @@ class _ScriptBuilder:
                       and (layer.get("year_range") or layer.get("month_range")))
         if multi:
             if use_filter:
-                tv = layer["time_var"]
-                others = [d for d in ds[tv].dims if d != sdim]
-                if others:
-                    body.append(f"_tr_gen = {dsid}[{tv!r}].min({others!r}, "
-                                "skipna=True)")
-                else:
-                    body.append(f"_tr_gen = {dsid}[{tv!r}]")
+                _emit_gen(layer["time_var"])
                 body.append("_tr_ok = ~np.isnat(_tr_gen.values)")
                 yr_rng = layer.get("year_range")
                 if yr_rng:
@@ -2294,12 +2399,37 @@ class _ScriptBuilder:
                     else:  # 年またぎ (例 11→3)
                         body.append(f"_tr_ok &= (_tr_mo >= {m0}) "
                                     f"| (_tr_mo <= {m1})")
+            # 閾値条件・個別選択はスクリプト内で bool 配列 _tr_ok に AND する
+            # (render.track_storm_indices と同じ順: 候補 → 閾値 → 個別選択)。発生年・月
+            # フィルタが無ければ index 範囲を _tr_ok の土台にする
+            use_ok = use_filter or th is not None or pick is not None
+            if use_ok and not use_filter:
+                body.append(f"_tr_ok = np.zeros({int(ds.sizes[sdim])}, dtype=bool)")
+                body.append(f"_tr_ok[{base_idxs[0]}:{base_idxs[-1] + 1}] = True")
+            if th is not None:
+                others = [d for d in ds[th["variable"]].dims if d != sdim]
+                cmp_hit = ">=" if th["op"] == "ge" else "<="
+                body.append(f"_tr_ok &= ({dsid}[{th['variable']!r}] {cmp_hit} "
+                            f"{float(th['value'])!r}).any({others!r}).values")
+            if pick is not None:
+                body.append("# picked storms (isel index) among the candidates")
+                body.append(f"_tr_ok &= np.isin(np.arange(_tr_ok.size), "
+                            f"{sorted(set(pick))!r})")
+            # 凡例ラベルの材料。発生年・月フィルタがあれば _tr_gen は上で emit 済み
+            # (track_time_var は layer["time_var"] を返すので同じ変数)
+            _emit_label_setup(emit_gen=not use_filter)
             if show_pts:
                 body.append("_tr_lons, _tr_lats, _tr_vals = [], [], []")
-            if use_filter:
-                body.append("for _si in np.where(_tr_ok)[0]:")
+            loop_src = ("np.where(_tr_ok)[0]" if use_ok
+                        else f"range({idxs[0]}, {idxs[-1] + 1})")
+            if cycle:
+                # render.track_color_cycle と同じ式 (描く本数で 0〜1 を等間隔に)
+                n_expr = "int(_tr_ok.sum())" if use_ok else str(len(idxs))
+                body.append(f"_tr_colors = plt.get_cmap({cycle!r})("
+                            f"np.linspace(0, 1, {n_expr}))")
+                body.append(f"for _k, _si in enumerate({loop_src}):")
             else:
-                body.append(f"for _si in range({idxs[0]}, {idxs[-1] + 1}):")
+                body.append(f"for _si in {loop_src}:")
             _emit_track_body("    ", isel=True)
             if show_pts:
                 body.append(f"    _tr_lons.append(_lon{stride})")
@@ -2312,6 +2442,9 @@ class _ScriptBuilder:
                 if use_val:
                     body.append("_tr_val = np.concatenate(_tr_vals)")
         else:
+            _emit_label_setup(emit_gen=True)
+            if cycle:
+                body.append(f"_tr_colors = plt.get_cmap({cycle!r})(np.linspace(0, 1, 1))")
             _emit_track_body("", isel=False)
             if show_pts:
                 body.append(f"_tr_lon = _lon{stride}")

@@ -228,6 +228,37 @@ def test_lonlat_bounds(sample_path, curvilinear_sample_path):
     assert mc_dataset.lonlat_bounds(ds.drop_vars(["lat", "lon"])) is None
 
 
+def test_lonlat_variable_names_falls_back_to_track_candidates(sample_path, track_sample_copy_path):
+    """経緯度の変数名: 座標役割があればそれ、無ければトラック候補の先頭。
+
+    RSMC Tokyo のベストトラック (lat/lon が座標ではなく普通の変数、featureType なし) で
+    「緯度経度範囲を指定」が `ds[None]` (KeyError: No variable named None) で落ちた
+    回帰テスト (2026-12-02)。合成サンプル sample_besttrack.nc も同じ構造。
+    """
+    import numpy as np
+    ds = mc_dataset.open_dataset(sample_path)
+    roles = mc_dataset.detect_coord_roles(ds)
+    assert mc_dataset.lonlat_variable_names(ds, roles) == ("lon", "lat")
+
+    # AppTest が開く track_sample_path ではなく主スレッド用の複製 (conftest 参照)
+    tr = mc_dataset.open_dataset(track_sample_copy_path)
+    troles = mc_dataset.detect_coord_roles(tr)
+    assert troles["lat"] is None and troles["lon"] is None  # 前提: 役割なし
+    assert mc_dataset.lonlat_variable_names(tr, troles) == ("lon", "lat")
+    # 範囲はトラック全体 (NaN パディングは無視)、領域データ扱い
+    b = mc_dataset.lonlat_bounds(tr, troles)
+    assert b is not None and not b["global"]
+    assert b["lat_min"] == float(np.nanmin(tr["lat"].values))
+    assert b["lat_max"] == float(np.nanmax(tr["lat"].values))
+    lon_mod = np.mod(tr["lon"].values[np.isfinite(tr["lon"].values)], 360.0)
+    assert ((lon_mod >= b["lon_min"]) & (lon_mod <= b["lon_max"])).all()
+
+    # 経緯度の変数が全く無ければ None (lonlat_bounds も None)
+    bare = ds.drop_vars(["lat", "lon"])
+    assert mc_dataset.lonlat_variable_names(bare) is None
+    assert mc_dataset.lonlat_bounds(bare) is None
+
+
 def test_detect_grid_projection(curvilinear_sample_path, sample_path, tmp_path):
     """2 次元座標格子の投影法の推定: LCC 格子 (30/60°N、140°E) を当て、経緯度格子は棄却、
     南半球 LCC と極ステレオも判別、1 次元格子は None。"""
@@ -403,3 +434,75 @@ def test_open_dataset_multi_rejects_mismatch(multifile_sample_dir, tmp_path):
     shutil.copy(a, dup)
     with pytest.raises(ValueError, match="Cannot combine 2 files"):
         mc_dataset.open_dataset_multi([a, str(dup)])
+
+
+def test_string_variables_excluded_from_plottable_lists(sample_path):
+    """文字列変数は lat/lon 次元を持っていても描画変数の一覧に出ない。
+
+    IBTrACS の basin (NC_CHAR → ``|S2``) が既定の fill レイヤーに選ばれて
+    ``float(b'WP')`` で落ちた回帰 (2026-12-01)。
+    """
+    import numpy as np
+    ds = mc_dataset.open_dataset(sample_path)
+    n_lat, n_lon = ds.sizes["lat"], ds.sizes["lon"]
+    ds = ds.assign(
+        label=(("lat", "lon"), np.full((n_lat, n_lon), b"WP", dtype="S2")),
+        label_t=(("time",), np.array(["a"] * ds.sizes["time"], dtype="U1")),
+        flag=(("lat", "lon"), np.zeros((n_lat, n_lon), dtype=bool)))
+    assert not mc_dataset.is_plottable_variable(ds["label"])
+    assert not mc_dataset.is_plottable_variable(ds["label_t"])
+    assert mc_dataset.is_plottable_variable(ds["t"])
+    assert mc_dataset.is_plottable_variable(ds["flag"])  # bool のマスクは描ける
+    assert "label" not in mc_dataset.horizontal_map_variables(ds)
+    assert "flag" in mc_dataset.horizontal_map_variables(ds)
+    assert "label" not in mc_dataset.map_scatter_variables(ds)
+    assert "label" not in mc_dataset.section_variables(ds, "lon", "lat")
+    assert "t" in mc_dataset.section_variables(ds, "lon", "lat")
+    assert "label_t" not in mc_dataset.nongeo_variables(ds)
+
+
+def test_discrete_sampling_trajectory_is_not_curvilinear(ibtracs_like_path):
+    """IBTrACS 風 (featureType = trajectory、2 次元の補助座標 lat/lon/time) は格子ではない。
+
+    lat(storm, date_time) を curvilinear 格子と判定すると、同じ dim を持つ全変数
+    (文字列の basin を含む) が水平面図の変数になってしまう (2026-12-01)。
+    """
+    ds = mc_dataset.open_dataset(ibtracs_like_path)
+    roles = mc_dataset.detect_coord_roles(ds)
+    # xarray が coordinates 属性で lat/lon/time を座標に昇格させ、役割も付く
+    assert roles["lat"] == "lat" and roles["lon"] == "lon" and roles["time"] == "time"
+    assert ds["lat"].ndim == 2 and ds["basin"].dtype.kind == "S"
+    assert mc_dataset.is_discrete_sampling(ds)
+    assert not mc_dataset.is_curvilinear(ds, roles)
+    assert mc_dataset.horizontal_dims(ds, roles) == ("lat", "lon")
+    # 格子変数は無い。地点散布は数値変数だけ、トラックは可
+    assert mc_dataset.horizontal_map_variables(ds, roles) == []
+    scatter = mc_dataset.map_scatter_variables(ds, roles)
+    assert "wind" in scatter and "pres" in scatter and "basin" not in scatter
+    assert "basin" not in mc_dataset.nongeo_variables(ds, roles)
+    assert mc_dataset.track_capable(ds)
+    # 候補の先頭 (= UI の既定) は standard_name 付きの統合位置。機関別も残る
+    lons, lats = mc_dataset.track_lonlat_candidates(ds)
+    assert lons[0] == "lon" and lats[0] == "lat"
+    assert "usa_lon" in lons and "usa_lat" in lats
+    # 領域の初期値はトラック全体の範囲
+    assert mc_dataset.lonlat_bounds(ds, roles) is not None
+
+
+def test_feature_type_attr_disables_curvilinear(curvilinear_sample_path):
+    """CF の featureType (大文字小文字を問わない) が付くと 2 次元座標でも格子扱いしない。
+
+    規約外の値 (grid 等) は無視して従来どおり curvilinear と判定する。
+    """
+    ds = mc_dataset.open_dataset(curvilinear_sample_path)
+    roles = mc_dataset.detect_coord_roles(ds)
+    assert not mc_dataset.is_discrete_sampling(ds)
+    assert mc_dataset.is_curvilinear(ds, roles)
+    for ft in ("trajectory", "Trajectory", "timeSeries", "point", "profile"):
+        ds_ft = ds.assign_attrs(featureType=ft)
+        assert mc_dataset.is_discrete_sampling(ds_ft), ft
+        assert not mc_dataset.is_curvilinear(ds_ft, roles), ft
+        assert mc_dataset.horizontal_map_variables(ds_ft, roles) == [], ft
+    ds_grid = ds.assign_attrs(featureType="grid")
+    assert not mc_dataset.is_discrete_sampling(ds_grid)
+    assert mc_dataset.is_curvilinear(ds_grid, roles)

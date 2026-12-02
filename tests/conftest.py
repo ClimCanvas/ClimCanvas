@@ -109,3 +109,76 @@ def track_sample_path(tmp_path_factory) -> str:
     path = tmp_path_factory.mktemp("data") / "sample_besttrack.nc"
     create_track_dataset(str(path))
     return str(path)
+
+
+@pytest.fixture(scope="session")
+def track_sample_copy_path(tmp_path_factory) -> str:
+    """track_sample_path と同じ内容の**別ファイル** — 主スレッド (テスト本体・フィクスチャ) で
+    xarray を使って開くときはこちらを使う。
+
+    AppTest (別スレッド) が開いたままの netCDF を主スレッドで開いて閉じ、その後だれかが
+    同じファイルを開くと netCDF4 1.7.4 / HDF5 1.14.6 が Segmentation fault で落ちる
+    (2026-12-02)。NC_STRING (vlen 文字列) 変数 `name(storm)` を持つファイルだけで起き、
+    sample_atmos.nc では起きない。AppTest が開くファイル (track_sample_path) と主スレッドが
+    開くファイルを分ければ HDF5 の同一ファイル共有が起きないので安全
+    (docs/implementation_checklist.md E 章)。
+    """
+    path = tmp_path_factory.mktemp("data") / "sample_besttrack_main.nc"
+    create_track_dataset(str(path))
+    return str(path)
+
+
+@pytest.fixture(scope="session")
+def ibtracs_like_path(track_sample_copy_path, tmp_path_factory) -> str:
+    """IBTrACS 本物のファイル構造を再現したベストトラック。
+
+    track_sample_path (lat/lon/time が普通の変数) との違い:
+
+    - 全体属性 ``featureType = "trajectory"`` (CF の離散サンプリング幾何)
+    - lat / lon / time が 2 次元 (storm, date_time) の**補助座標** (各変数の
+      ``coordinates`` 属性で結び付く。xarray は開くと coords に昇格させる) で
+      standard_name を持つ
+    - NC_CHAR の文字列変数 ``basin(storm, date_time)`` (読むと dtype ``|S2``)
+    - standard_name の無い機関別の位置 ``usa_lat`` / ``usa_lon`` が、ファイル順で
+      統合位置 lat / lon より前にある
+
+    2026-12-01 の回帰 (lat(storm, date_time) を curvilinear 格子と誤判定し、basin
+    が既定レイヤーの変数に選ばれて ``float(b'WP')`` で落ちた) の再現用。
+    """
+    import numpy as np
+    import xarray as xr
+
+    # AppTest が開いたままの track_sample_path ではなく、主スレッド用の複製を読む
+    # (同じファイルを主スレッドで開閉すると HDF5 が落ちる。track_sample_copy_path 参照)
+    src = xr.open_dataset(track_sample_copy_path)
+    valid = np.isfinite(src["lat"].values)
+    basin = np.where(valid, b"WP", b"").astype("S2")
+    ds = xr.Dataset(
+        {
+            "numobs": ("storm", valid.sum(axis=1).astype(np.int16),
+                       {"long_name": "Number of observations per system", "units": "1"}),
+            "basin": (("storm", "date_time"), basin, {"long_name": "Current basin"}),
+            "usa_lat": (("storm", "date_time"), src["lat"].values + 0.1,
+                        {"long_name": "Latitude (U.S. Agency)", "units": "degrees_north"}),
+            "usa_lon": (("storm", "date_time"), src["lon"].values + 0.1,
+                        {"long_name": "Longitude (U.S. Agency)", "units": "degrees_east"}),
+            "wind": src["wind"],
+            "pres": src["pres"],
+        },
+        coords={
+            "time": (("storm", "date_time"), src["time"].values,
+                     {"long_name": "time", "standard_name": "time"}),
+            "lat": (("storm", "date_time"), src["lat"].values,
+                    {"long_name": "latitude", "standard_name": "latitude",
+                     "units": "degrees_north"}),
+            "lon": (("storm", "date_time"), src["lon"].values,
+                    {"long_name": "longitude", "standard_name": "longitude",
+                     "units": "degrees_east"}),
+        },
+        attrs={"title": "IBTrACS-like synthetic best track", "featureType": "trajectory"},
+    )
+    path = tmp_path_factory.mktemp("data") / "ibtracs_like.nc"
+    ds.to_netcdf(str(path))
+    ds.close()
+    src.close()
+    return str(path)

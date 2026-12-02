@@ -363,6 +363,40 @@ def _coord_role(name: str, coord: xr.DataArray) -> str | None:
     return None
 
 
+# CF 規約の離散サンプリング幾何 (Discrete Sampling Geometries) の featureType。
+# 点・時系列・軌跡・鉛直プロファイルの集まりで、格子ではない。
+DSG_FEATURE_TYPES = frozenset({
+    "point", "timeseries", "trajectory", "profile",
+    "timeseriesprofile", "trajectoryprofile",
+})
+
+# 描画 (fill / contour / 線 / 散布 …) に使える dtype の kind。文字列 (S / U / O) や
+# 日時 (M / m) の変数は数値に変換できないので描画変数の一覧から外す
+_PLOTTABLE_KINDS = "fiub"
+
+
+def is_discrete_sampling(ds: xr.Dataset) -> bool:
+    """CF の離散サンプリング幾何 (featureType = trajectory / point / …) のデータか。
+
+    IBTrACS (featureType = "trajectory") のように lat(storm, date_time) /
+    lon(storm, date_time) が 2 次元の補助座標になっていても、それは格子では
+    なく軌跡の集まり。is_curvilinear がこれを 2 次元座標格子と誤判定しないための
+    判定。大文字小文字は区別しない (CF は camelCase を推奨するが実データは揺れる)。
+    """
+    ft = str(ds.attrs.get("featureType", "") or "").strip().lower()
+    return ft in DSG_FEATURE_TYPES
+
+
+def is_plottable_variable(var: xr.DataArray) -> bool:
+    """数値 (float / int / uint / bool) の変数か。
+
+    描画変数の一覧 (horizontal_map_variables 等) の共通フィルタ。IBTrACS の
+    basin (NC_CHAR → `|S2`) のような文字列変数は lat/lon と同じ dim を持っていても
+    描けないので除く (既定レイヤーに選ばれて `float(b'WP')` で落ちた、2026-12-01)。
+    """
+    return var.dtype.kind in _PLOTTABLE_KINDS
+
+
 def is_curvilinear(ds: xr.Dataset, roles: dict[str, str | None] | None = None) -> bool:
     """lat/lon 座標が 2 次元 (curvilinear 格子: lat(y,x) / lon(y,x)) かを返す。
 
@@ -371,10 +405,17 @@ def is_curvilinear(ds: xr.Dataset, roles: dict[str, str | None] | None = None) -
     同じ順で持つときだけ True (片方だけ 2 次元、dims が食い違うものは対象外)。
     render / scriptgen / UI の「2 次元座標の分岐」は必ずこの判定を通すこと —
     1 次元格子は既存経路をそのまま通る (図・スクリプトの見た目互換)。
+
+    CF の離散サンプリング幾何 (featureType = trajectory 等。IBTrACS の
+    lat(storm, date_time)) は lat/lon が 2 次元でも格子ではないので False
+    (is_discrete_sampling)。そのデータは地図モードで地点散布 (map_scatter) と
+    トラック (track) の対象になる。
     """
     roles = roles or detect_coord_roles(ds)
     lat, lon = roles.get("lat"), roles.get("lon")
     if lat is None or lon is None:
+        return False
+    if is_discrete_sampling(ds):
         return False
     la, lo = ds[lat], ds[lon]
     return la.ndim == 2 and lo.ndim == 2 and tuple(la.dims) == tuple(lo.dims)
@@ -399,23 +440,49 @@ def horizontal_dims(ds: xr.Dataset,
     return (lat, lon)
 
 
+def lonlat_variable_names(ds: xr.Dataset,
+                          roles: dict[str, str | None] | None = None
+                          ) -> tuple[str, str] | None:
+    """地図モードで経緯度の範囲を決めるための変数名を (lon 名, lat 名) で返す。
+
+    座標役割 (roles) に lat / lon があればそれ。無ければトラック用の候補
+    (track_lonlat_candidates の先頭) — RSMC Tokyo のベストトラックや同梱の
+    `sample_besttrack.nc` のように lat(storm, date_time) / lon(storm, date_time) が
+    座標ではなく普通の変数で、役割が付かないデータ (地図モードはトラックのために
+    開く: track_capable)。どちらも無ければ None。
+
+    UI の「緯度経度範囲を指定」の初期値 (app.py `_map_projection_ui`) はこの名前で
+    値を読む。roles だけを見ると役割なしのトラックデータで `ds[None]`
+    (KeyError: No variable named None) になる (2026-12-02)。
+    """
+    roles = roles or detect_coord_roles(ds)
+    lat, lon = roles.get("lat"), roles.get("lon")
+    if lat is not None and lon is not None:
+        return (lon, lat)
+    lons, lats = track_lonlat_candidates(ds)
+    if lons and lats:
+        return (lons[0], lats[0])
+    return None
+
+
 def lonlat_bounds(ds: xr.Dataset,
                   roles: dict[str, str | None] | None = None) -> dict | None:
     """データの経緯度範囲を返す (水平面図の領域指定の初期値用)。
 
     返り値は {"lon_min", "lon_max", "lat_min", "lat_max", "lon_global", "global"}。
-    lon/lat は 1 次元 (格子・地点) でも 2 次元 (curvilinear。全格子点を含む矩形) でも
-    よく、NaN は無視する。経度が全周を覆う (1 次元: 範囲 + 格子間隔 ≥ 360°、
-    2 次元: 範囲 ≥ 360°) ときは lon_global = True とし、経度範囲をその規約の全周
+    lon/lat は 1 次元 (格子・地点) でも 2 次元 (curvilinear。全格子点を含む矩形、
+    またはトラックの lon(storm, date_time)) でもよく、NaN は無視する。経度が全周を
+    覆う (1 次元: 範囲 + 格子間隔 ≥ 360°、2 次元: 範囲 ≥ 360°) ときは lon_global = True とし、経度範囲をその規約の全周
     (0–360 または -180–180) に置き換える (357.5 までの格子をそのまま領域にすると
     357.5–360 の隙間が空くため)。global は経度が全周かつ緯度が両極近くまで
     (範囲 170° 以上。ガウス格子の ±88° 等も全球扱い) あること。
-    lat / lon の役割が無い、または有限値が無いときは None。
+    経緯度の変数名は lonlat_variable_names (座標役割、無ければトラック候補) で決める。
+    経緯度の変数が無い、または有限値が無いときは None。
     """
-    roles = roles or detect_coord_roles(ds)
-    lat, lon = roles.get("lat"), roles.get("lon")
-    if lat is None or lon is None:
+    names = lonlat_variable_names(ds, roles)
+    if names is None:
         return None
+    lon, lat = names
     lon_v = np.asarray(ds[lon].values, dtype=float)
     lat_v = np.asarray(ds[lat].values, dtype=float)
     if lon_v.size == 0 or not np.isfinite(lon_v).any() or not np.isfinite(lat_v).any():
@@ -627,7 +694,7 @@ def horizontal_map_variables(ds: xr.Dataset, roles: dict[str, str | None] | None
     # 1 次元格子では hdims = (lat 座標名, lon 座標名) なので従来の判定と同じ。
     # curvilinear 格子では lat/lon 座標の dims (y, x) を両方持つ変数
     return [str(name) for name, var in ds.data_vars.items()
-            if all(d in var.dims for d in hdims)]
+            if all(d in var.dims for d in hdims) and is_plottable_variable(var)]
 
 
 def map_scatter_variables(ds: xr.Dataset, roles: dict[str, str | None] | None = None) -> list[str]:
@@ -641,7 +708,8 @@ def map_scatter_variables(ds: xr.Dataset, roles: dict[str, str | None] | None = 
     if lat is None or lon is None:
         return []
     return [str(name) for name, var in ds.data_vars.items()
-            if lat in var.coords and lon in var.coords]
+            if lat in var.coords and lon in var.coords
+            and is_plottable_variable(var)]
 
 
 def nongeo_variables(ds: xr.Dataset,
@@ -659,7 +727,7 @@ def nongeo_variables(ds: xr.Dataset,
         # lat/lon は dim ではないので、水平面を張る dim (y, x) を持つ変数を除く
         geo = set(horizontal_dims(ds, roles))
     return [str(name) for name, v in ds.data_vars.items()
-            if v.ndim >= 1 and v.dtype.kind in "fiu"
+            if v.ndim >= 1 and is_plottable_variable(v)
             and not (set(v.dims) & geo)]
 
 
@@ -670,21 +738,45 @@ def track_lonlat_candidates(ds: xr.Dataset) -> tuple[list[str], list[str]]:
     名前 (lon / lat を含む) で拾う。IBTrACS のように lon/lat が座標ではなく
     普通の変数のデータを想定し、data_vars と coords の両方から
     1〜2 次元の変数を対象にする。
+
+    並び順 (UI の既定選択 = 先頭) は standard_name (longitude / latitude) を持つ
+    変数を先に、残りはファイル順。IBTrACS では各機関の usa_lon / tokyo_lon …
+    (long_name と units だけ) より、standard_name 付きの統合位置 lon / lat が
+    既定になる (2026-12-01)。
     """
-    lons: list[str] = []
-    lats: list[str] = []
+    lons: list[tuple[int, str]] = []
+    lats: list[tuple[int, str]] = []
     for name, var in ds.variables.items():
         if var.ndim < 1 or var.ndim > 2:
             continue
         units = str(var.attrs.get("units", "")).lower()
+        std = str(var.attrs.get("standard_name", "")).lower()
         lname = str(name).lower()
-        if units.startswith(("degrees_e", "degree_e")) or \
+        if std == "longitude" or units.startswith(("degrees_e", "degree_e")) or \
                 (not units and "lon" in lname):
-            lons.append(str(name))
-        elif units.startswith(("degrees_n", "degree_n")) or \
+            lons.append((0 if std == "longitude" else 1, str(name)))
+        elif std == "latitude" or units.startswith(("degrees_n", "degree_n")) or \
                 (not units and "lat" in lname):
-            lats.append(str(name))
-    return lons, lats
+            lats.append((0 if std == "latitude" else 1, str(name)))
+    # sorted は安定なので同順位 (standard_name なし同士) はファイル順のまま
+    return ([n for _, n in sorted(lons, key=lambda t: t[0])],
+            [n for _, n in sorted(lats, key=lambda t: t[0])])
+
+
+def track_label_candidates(ds: xr.Dataset, storm_dim: str | None) -> list[str]:
+    """トラックの名前 (凡例・個別選択のラベル) に使える変数を優先順に返す。
+
+    ストーム次元だけを持つ文字列変数 (dtype が S / U / O。IBTrACS の `name` は
+    NC_CHAR → `|S128`、RSMC Tokyo の自作 netCDF は NC_STRING → object) が対象。
+    `name` → `sid` → 残りはファイル順。storm_dim が None (1 本ものの軌跡) なら
+    0 次元の文字列変数。render (凡例のラベル)・scriptgen・UI の既定選択で共用
+    (docs/track_legend_plan.md)。
+    """
+    dims = (storm_dim,) if storm_dim else ()
+    names = [str(n) for n, v in ds.variables.items()
+             if tuple(v.dims) == dims and v.dtype.kind in "SUO"]
+    pref = [n for n in ("name", "sid") if n in names]
+    return pref + [n for n in names if n not in pref]
 
 
 def track_capable(ds: xr.Dataset) -> bool:
@@ -698,9 +790,10 @@ def track_capable(ds: xr.Dataset) -> bool:
 
 
 def section_variables(ds: xr.Dataset, x_dim: str, y_dim: str) -> list[str]:
-    """指定した2次元 (断面の x軸・y軸) を両方持つ変数の一覧を返す。"""
+    """指定した2次元 (断面の x軸・y軸) を両方持つ数値変数の一覧を返す。"""
     return [str(name) for name, var in ds.data_vars.items()
-            if x_dim in var.dims and y_dim in var.dims]
+            if x_dim in var.dims and y_dim in var.dims
+            and is_plottable_variable(var)]
 
 
 def _coord_values_match(a, b, *, rtol: float = 1e-7, atol: float = 0.0) -> bool:

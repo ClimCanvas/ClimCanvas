@@ -105,12 +105,16 @@ def default_legend() -> dict:
     """凡例の設定 (line_1d / dist_1d / scatter_2d 共通)。"""
     return {
         "show": True,
-        "loc": "best",       # 凡例の位置。x/y 指定時は使わない (基準点は凡例の左下角に固定 = render.legend_kwargs)
+        "loc": "best",       # 凡例の位置。x/y 指定時は使わない (基準点は anchor = render.legend_kwargs)
         "fontsize": None,
         # 凡例の位置を axes 座標で直接指定 (bbox_to_anchor)。両方 None で
         # loc のみの従来動作。枠外 (例 x=1.02) にも置ける
         "x": None,
         "y": None,
+        # x/y 指定時に (x, y) に置く凡例の角 (matplotlib の loc 名)。"lower left" (既定、
+        # 旧設定のキー無しも同じ) なら左下角、"upper left" なら左上角 (x=1.02, y=1.0 で
+        # 枠の右外側に上揃え)。loc のみの従来動作では使わない (2026-12-02 追加)
+        "anchor": "lower left",
     }
 
 
@@ -267,6 +271,9 @@ def default_panel() -> dict:
         "projection": {"name": "PlateCarree",
                        "central_longitude": 180.0, "central_latitude": 0.0},
         "map": default_map_settings(),
+        # 凡例 (トラックレイヤーの legend.show でストーム名を載せる。docs/track_legend_plan.md)。
+        # 凡例を使うレイヤーが無ければ描かない (旧セッションのキー無しも同じ)
+        "legend": default_legend(),
         "layers": [],
     }
 
@@ -1520,9 +1527,35 @@ def default_track_layer(dataset_id: str) -> dict:
         "year_range": None,       # [y0, y1] 両端含む。None = 全年
         # [m0, m1] 両端含む。m0 > m1 で年またぎ (例 [11, 3] = 11,12,1,2,3月)
         "month_range": None,
+        # 変数の閾値によるストームの選択と区間の切り出し (docs/track_threshold_plan.md)。
+        # variable の値が条件 (op: "ge" = 閾値以上 / "le" = 閾値以下) を一度でも
+        # 満たすストームだけを描き (発生年・月 / index の選択との AND)、トラックは
+        # 条件を初めて満たした点から始める。end = "track_end" は最後まで、
+        # "until_fail" は終了閾値 (end_value、None = value) の条件を満たさなくなった
+        # 最初の有限値の点の手前まで。欠損は判定に使わない。閾値は変数の**生の値**。
+        # style.maskout (点ごとの非表示) とは別で、その前に適用される。
+        # variable が None か value が None なら無効 (旧設定のキー無しも無効)
+        "threshold": {"variable": None, "op": "ge", "value": None,
+                      "end": "track_end", "end_value": None},
+        # 候補から個別に選んだストーム (docs/track_storm_pick_plan.md)。isel index の
+        # リストで、候補 (発生年・月 / index / 全部 → 閾値条件) との AND を最後に掛ける。
+        # None = 個別選択なし (候補を全部描く)。[] = 何も描かない。storm_dim が無い
+        # 1 本ものでは無視
+        "storm_pick": None,
+        # 凡例 (docs/track_legend_plan.md)。show でトラック毎の線にストーム名のラベルを
+        # 付け、パネルの凡例 (panel["legend"]) に載せる。label_var = ラベルに使う変数
+        # (ストーム次元だけを持つ文字列変数。None = 自動: name → sid → 先頭の候補)。
+        # 値が空のストームは次の候補、どれも無ければ "#index"。with_date で発生日
+        # (時刻変数の最初の有効時刻) を "名前 (2026-07-19)" の形で付ける
+        "legend": {"show": False, "label_var": None, "with_date": True},
         "style": {
             # 線。color=None で matplotlib カラーサイクル (トラック毎に色が変わる)
             "color": None,
+            # color=None のときのトラック毎の色: None = matplotlib のカラーサイクル
+            # (既定 10 色、11 本目から重複)、カラーマップ名 ("tab20" 等) なら描く本数で
+            # 0〜1 を等間隔に取る (質的カラーマップなら 20 本までは全部違う色)。
+            # color 指定時は使わない
+            "color_cycle": None,
             "linewidth": 1.5,
             "linestyle": "solid",
             "alpha": 1.0,
@@ -1533,6 +1566,12 @@ def default_track_layer(dataset_id: str) -> dict:
             # 変数が欠損の位置も描かれない。しきい値を変えたレイヤーを重ねると
             # 「強度によって線の色が変わる」表現ができる
             "maskout": {"variable": None, "below": None, "above": None},
+            # 先端の矢じり (docs/track_arrow_plan.md)。show で各トラックの描いた区間の
+            # 最後の点 (閾値の切り出し・maskout の後) に進行方向の矢じり (annotate の
+            # "-|>") を付ける。向きは投影面の最後の 2 つの有効点で決め、有効点が 1 つ・
+            # 停滞 (2 点が同じ位置) のトラックには付かない。色・太さ・透明度は線と同じ。
+            # size = 矢じりの大きさ (mutation_scale、pt)。旧設定のキー無しは off
+            "arrow": {"show": False, "size": 12.0},
             # 軌跡上の観測点マーカー。variable を指定すると値で色付け (強度など)、
             # None なら単色 color。every = N 点毎に間引き
             "points": {

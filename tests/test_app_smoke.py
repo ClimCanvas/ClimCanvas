@@ -711,6 +711,42 @@ def test_track_only_dataset_map_mode(track_sample_path):
     assert at.selectbox(key="tr_pvar_map0_0").value in ("wind", "pres")
 
 
+def test_track_only_dataset_region_defaults(track_sample_path, track_sample_copy_path):
+    """トラック専用データ (lat/lon が座標でなく役割なし) の「緯度経度範囲を指定」。
+
+    RSMC Tokyo のベストトラックで、チェックを入れると `KeyError: No variable named None`
+    (`ds[roles["lon"]]` が `ds[None]`) で落ちた回帰テスト (2026-12-02)。範囲の初期値は
+    トラック全体の範囲 (lonlat_bounds がトラック候補の lon/lat に落ちる) で、領域データ
+    なので既定 ON。極投影 (範囲指定が常に有効) でも落ちない。
+    """
+    from climcanvas.core import dataset as mc_dataset
+    at = _load_app(track_sample_path)
+    # 期待値は**別ファイル** (同じ内容) から取る。アプリ (別スレッド) が開いたままのファイルを
+    # 主スレッドで開いて閉じると netCDF4/HDF5 が segfault する (conftest.track_sample_copy_path)
+    with mc_dataset.open_dataset(track_sample_copy_path) as tr:
+        b = mc_dataset.lonlat_bounds(tr)
+    assert b is not None and not b["global"]
+    # 領域データ扱い: 既定 ON で初期値はトラック全体の範囲
+    assert at.checkbox(key="reg_check_map0_PlateCarree").value is True
+    reg = at.session_state["panel_cfg_0"]["region"]
+    assert reg == {k: b[k] for k in ("lon_min", "lon_max", "lat_min", "lat_max")}
+    assert not at.error
+    # 外して戻しても落ちない
+    at.checkbox(key="reg_check_map0_PlateCarree").set_value(False)
+    at.run()
+    assert not at.exception and not at.error
+    assert at.session_state["panel_cfg_0"]["region"] is None
+    at.checkbox(key="reg_check_map0_PlateCarree").set_value(True)
+    at.run()
+    assert not at.exception and not at.error
+    assert at.session_state["panel_cfg_0"]["region"] == reg
+    # 極投影は範囲指定が常に有効 (チェックボックスなし) — ここも ds[None] で落ちていた
+    at.selectbox(key="proj_name_map0").set_value("NorthPolarStereo")
+    at.run()
+    assert not at.exception and not at.error
+    assert at.session_state["panel_cfg_0"]["region"]["lat_min"] == b["lat_min"]
+
+
 def test_common_edit_mode_layer_structure_sync(sample_path):
     """全パネル共通モード: レイヤーの追加・削除・種類変更も他パネルへ反映される。
 
@@ -1771,3 +1807,112 @@ def test_demo_entry_point_runs_real_app(monkeypatch):
     assert not at.exception
     assert not at.error
     assert at.session_state["datasets"][0]["path"] == str(sample)
+
+
+def test_ibtracs_like_dataset_map_mode(ibtracs_like_path):
+    """IBTrACS 本物の構造 (featureType = trajectory、2 次元の補助座標 lat/lon/time、
+    文字列変数 basin) で地図モードが落ちずに開き、トラックの既定が統合位置 lon/lat になる。
+
+    回帰 (2026-12-01): lat(storm, date_time) を curvilinear 格子と誤判定 → 文字列の
+    basin が既定の fill レイヤーの変数に選ばれ ``float(b'WP')`` で落ちた。
+    時間断面は 2 次元の時刻座標では軸が作れないので選択肢に出さない。
+    """
+    at = _load_app(ibtracs_like_path)
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["plot_mode_0"] == "map"
+    # 時刻役割 time(storm, date_time) は次元ではないので時間断面モードは出ない
+    assert "時間断面図" not in at.selectbox(key="plot_mode_0").options
+    # 既定の fill レイヤーには描ける変数が無い (警告だけで例外にならず、文字列変数 basin が
+    # 選ばれることもない。変数の無いレイヤーは panel_cfg から落ちる)
+    assert all(l.get("var") != "basin" for l in at.session_state["panel_cfg_0"]["layers"])
+
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    assert not at.exception
+    assert not at.error
+    # standard_name 付きの統合位置が既定 (ファイル順で前にある usa_lon/usa_lat ではなく)
+    assert at.selectbox(key="tr_lon_map0_0").value == "lon"
+    assert at.selectbox(key="tr_lat_map0_0").value == "lat"
+    assert "usa_lon" in at.selectbox(key="tr_lon_map0_0").options
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["kind"] == "track" and layer["lon_var"] == "lon" and layer["lat_var"] == "lat"
+
+    # 地点散布 (map_scatter) も数値変数だけが対象になり落ちない
+    at.selectbox(key="kind_map0_0").set_value("map_scatter")
+    at.run()
+    assert not at.exception
+    layers = at.session_state["panel_cfg_0"]["layers"]
+    assert layers and layers[0]["kind"] == "map_scatter"
+    assert all(l.get("var") != "basin" for l in layers)
+
+
+def test_ibtracs_like_track_threshold(ibtracs_like_path):
+    """IBTrACS 風データでトラックの閾値条件 (wind 80 kt 以上、60 kt 未満になる手前まで) を
+    設定しても例外なく描ける。lat / lon が座標でも条件の変数に選べる。"""
+    at = _load_app(ibtracs_like_path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    at.radio(key="tr_how_map0_0").set_value("all")
+    at.run()
+    names = [o.split(" — ")[0] for o in at.selectbox(key="tr_thvar_map0_0").options]
+    assert "wind" in names and "lat" in names and "basin" not in names
+    at.selectbox(key="tr_thvar_map0_0").set_value("wind")
+    at.run()
+    at.number_input(key="tr_thval_map0_0").set_value(80.0)
+    at.radio(key="tr_thend_map0_0").set_value("until_fail")
+    at.run()
+    at.checkbox(key="tr_thend_on_map0_0").set_value(True)
+    at.run()
+    at.number_input(key="tr_thendval_map0_0").set_value(60.0)
+    at.run()
+    assert not at.exception
+    assert not at.error
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["threshold"] == {"variable": "wind", "op": "ge", "value": 80.0,
+                                  "end": "until_fail", "end_value": 60.0}
+    assert any("4 本" in c.value for c in at.caption)
+
+
+def test_ibtracs_like_track_storm_pick(ibtracs_like_path):
+    """IBTrACS 風データ (ストーム名の変数なし) でも候補から個別に選べ、ラベルは index と発生日。"""
+    at = _load_app(ibtracs_like_path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    at.checkbox(key="tr_pick_on_map0_0").set_value(True)
+    at.run()
+    assert not at.exception
+    ms = at.multiselect(key="tr_pick_map0_0")
+    assert len(ms.options) >= 1
+    # 名前の変数が無いのでラベルは「index (発生日)」。set_value は生の値 (index)
+    first = int(ms.options[0].split(" ")[0].rstrip(":"))
+    assert "(" in ms.options[0] and ":" not in ms.options[0]
+    ms.set_value([first])
+    at.run()
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["panel_cfg_0"]["layers"][0]["storm_pick"] == [first]
+    assert any("1 本" in c.value for c in at.caption)
+
+
+def test_track_legend_in_map_mode(track_sample_path):
+    """トラックの凡例 (ストーム名) を on にしても地図モードが落ちず、凡例の設定 expander は
+    on のときだけ出る。座標指定の位置も落ちない (docs/track_legend_plan.md)。"""
+    at = _load_app(track_sample_path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    assert not at.exception
+    assert not [c for c in at.checkbox if c.key == "legend_show_map0"]
+    at.checkbox(key="tr_leg_map0_0").set_value(True)
+    at.run()
+    assert not at.exception
+    assert not at.error
+    assert at.checkbox(key="legend_show_map0").value is True
+    at.selectbox(key="tr_cycle_map0_0").set_value("tab20")
+    at.checkbox(key="legend_xy_map0").set_value(True)
+    at.run()
+    assert not at.exception
+    assert not at.error
+    legend = at.session_state["panel_cfg_0"]["legend"]
+    assert legend["x"] == 1.02 and legend["y"] == 0.0
+    assert at.session_state["panel_cfg_0"]["layers"][0]["style"]["color_cycle"] == "tab20"

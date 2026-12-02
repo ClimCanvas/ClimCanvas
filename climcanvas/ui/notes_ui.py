@@ -95,6 +95,20 @@ def _body(note: dict) -> str:
                      var=note.get("mask_variable"), v=v)
         return t("マスクアウト: `{var}` が {v} 以上の位置を描かない",
                  var=note.get("mask_variable"), v=v)
+    if kind == "track_threshold":
+        v, var = fmt_num(note["value"]), note["variable"]
+        if note.get("end") == "until_fail":
+            ev = fmt_num(note["end_value"])
+            if note.get("op") == "le":
+                return t("閾値で選ぶ・切り出す: `{var}` が {v} 以下に達したトラックだけ、"
+                         "達した点から {ev} 超になる手前まで", var=var, v=v, ev=ev)
+            return t("閾値で選ぶ・切り出す: `{var}` が {v} 以上に達したトラックだけ、"
+                     "達した点から {ev} 未満になる手前まで", var=var, v=v, ev=ev)
+        if note.get("op") == "le":
+            return t("閾値で選ぶ・切り出す: `{var}` が {v} 以下に達したトラックだけ、"
+                     "達した点から最後まで", var=var, v=v)
+        return t("閾値で選ぶ・切り出す: `{var}` が {v} 以上に達したトラックだけ、"
+                 "達した点から最後まで", var=var, v=v)
     if kind == "vector_mask":
         return t("|V| が {v} 以下のベクトルを描かない", v=fmt_num(note["value"]))
     if kind == "vector_no_rotation":

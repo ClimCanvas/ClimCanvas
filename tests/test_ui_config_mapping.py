@@ -1601,3 +1601,269 @@ def test_layer_time_fixed_maps_to_config(sample_path, shifted_time_sample_path):
     layer = at.session_state["panel_cfg_0"]["layers"][0]
     assert layer["time_fixed"] is False and "time" not in layer["selection"]
     assert at.error, "パネルの時刻に戻るので再び ds1 に無い"
+
+
+def test_track_threshold_widgets_map_to_config(track_sample_path):
+    """トラックの「閾値で選ぶ・切り出す」: 変数・条件・閾値・終点・終了閾値が layer.threshold に
+    入り、「選択中のトラック: n 本」が閾値後の本数になる (docs/track_threshold_plan.md)。"""
+    at = _load_app(track_sample_path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    # 既定の選択は「発生年・月」(最大年のみ) なので全トラックに切り替えてから数える
+    at.radio(key="tr_how_map0_0").set_value("all")
+    at.run()
+    assert not at.exception
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["threshold"]["variable"] is None            # 既定は無効
+    assert any("8 本" in c.value for c in at.caption)
+    # lon / lat 自身も候補に入る (緯度の条件で切り出す使い方)。options は表示ラベル
+    # 「名前 — long_name」なので名前部分で比べる
+    names = [o.split(" — ")[0] for o in at.selectbox(key="tr_thvar_map0_0").options]
+    assert "wind" in names and "pres" in names and "lat" in names
+
+    at.selectbox(key="tr_thvar_map0_0").set_value("wind")
+    at.run()
+    at.number_input(key="tr_thval_map0_0").set_value(80.0)
+    at.run()
+    assert not at.exception
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["threshold"] == {"variable": "wind", "op": "ge", "value": 80.0,
+                                  "end": "track_end", "end_value": None}
+    # サンプルは 8 本中 4 本が 80 kt 以上 (index 0, 5, 6, 7)
+    assert any("4 本" in c.value for c in at.caption)
+
+    at.radio(key="tr_thend_map0_0").set_value("until_fail")
+    at.run()
+    at.checkbox(key="tr_thend_on_map0_0").set_value(True)
+    at.run()
+    at.number_input(key="tr_thendval_map0_0").set_value(60.0)
+    at.run()
+    at.radio(key="tr_thop_map0_0").set_value("le")
+    at.run()
+    assert not at.exception
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["threshold"] == {"variable": "wind", "op": "le", "value": 80.0,
+                                  "end": "until_fail", "end_value": 60.0}
+    # 変数を (なし) に戻すと無効に戻る (他の widget の値は残っていても読まれない)
+    at.selectbox(key="tr_thvar_map0_0").set_value("(none)")
+    at.run()
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["threshold"]["variable"] is None and layer["threshold"]["value"] is None
+    assert any("8 本" in c.value for c in at.caption)
+
+
+def test_track_storm_pick_widgets_map_to_config(track_sample_path):
+    """トラックの「候補から個別に選ぶ」: multiselect の選択が layer.storm_pick に入り、候補が
+    変わると保存値のうち候補に無いものが落ちる (docs/track_storm_pick_plan.md)。"""
+    at = _load_app(track_sample_path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    at.radio(key="tr_how_map0_0").set_value("all")
+    at.run()
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["storm_pick"] is None                      # checkbox off = 個別選択なし
+    at.checkbox(key="tr_pick_on_map0_0").set_value(True)
+    at.run()
+    assert not at.exception
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["storm_pick"] == []                        # on で未選択 = 何も描かない
+    assert any("描くストームを選んでください" in w.value for w in at.warning)
+    assert not any("選択条件に合うトラックがありません" in w.value for w in at.warning)
+    ms = at.multiselect(key="tr_pick_map0_0")
+    assert len(ms.options) == 8                             # 候補 = 全 8 本
+    # options は表示ラベル「index: 名前 (発生日)」(サンプルの name は STORM_xx、発生は
+    # 2023 年 = 0, 1 / 2024 年 = 2, 3, 4 / 2025 年 = 5, 6, 7)。set_value は生の値 (index)
+    assert ms.options[4].startswith("4: STORM_04 (2025-") is False
+    assert ms.options[4].startswith("4: STORM_04 (2024-")
+    ms.set_value([4, 2])
+    at.run()
+    assert not at.exception
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["storm_pick"] == [4, 2]
+    assert any("2 本" in c.value for c in at.caption)
+    # 「発生年・月で選ぶ」に切り替えると既定は最大年 (2025 = index 5, 6, 7) だけ →
+    # 保存していた 2 本は候補に無いので落ち、caption で知らせる
+    at.radio(key="tr_how_map0_0").set_value("by_time")
+    at.run()
+    assert not at.exception
+    assert at.session_state["panel_cfg_0"]["layers"][0]["storm_pick"] == []
+    assert any("候補に無い 2 本" in c.value for c in at.caption)
+    assert [o.split(":")[0] for o in at.multiselect(key="tr_pick_map0_0").options] == ["5", "6", "7"]
+    # 2024 年に変えて 1 本選び、範囲を 2023〜2025 年に広げても選択は残る
+    at.number_input(key="tr_y0_map0_0").set_value(2024)
+    at.number_input(key="tr_y1_map0_0").set_value(2024)
+    at.run()
+    at.multiselect(key="tr_pick_map0_0").set_value([3])
+    at.run()
+    assert at.session_state["panel_cfg_0"]["layers"][0]["storm_pick"] == [3]
+    at.number_input(key="tr_y0_map0_0").set_value(2023)
+    at.number_input(key="tr_y1_map0_0").set_value(2025)
+    at.run()
+    assert not at.exception
+    assert at.session_state["panel_cfg_0"]["layers"][0]["storm_pick"] == [3]
+    assert any("1 本" in c.value for c in at.caption)
+    # checkbox を off に戻すと None (候補を全部描く)
+    at.checkbox(key="tr_pick_on_map0_0").set_value(False)
+    at.run()
+    assert at.session_state["panel_cfg_0"]["layers"][0]["storm_pick"] is None
+
+
+def test_track_legend_widgets_map_to_config(track_sample_path):
+    """トラックの「凡例 (ストーム名)」と「トラック毎の色」: checkbox / selectbox が layer.legend と
+    style.color_cycle に入り、凡例 on のときだけ地図モードに「凡例」expander (panel.legend) が出る
+    (docs/track_legend_plan.md)。"""
+    at = _load_app(track_sample_path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    assert not at.exception
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["legend"] == {"show": False, "label_var": None, "with_date": True}
+    assert layer["style"]["color_cycle"] is None
+    # 凡例 off: 地図モードに凡例の expander (legend_show_map0) は無く、panel.legend は既定のまま
+    assert not [c for c in at.checkbox if c.key == "legend_show_map0"]
+    assert at.session_state["panel_cfg_0"]["legend"] == mc_config.default_legend()
+
+    at.checkbox(key="tr_leg_map0_0").set_value(True)
+    at.run()
+    assert not at.exception
+    layer = at.session_state["panel_cfg_0"]["layers"][0]
+    assert layer["legend"] == {"show": True, "label_var": None, "with_date": True}
+    # サンプルの名前変数は name だけ → 変数の selectbox は出ない (None = 自動で同じ結果)
+    assert not [s for s in at.selectbox if s.key == "tr_leg_lvar_map0_0"]
+    # 地図モードに凡例の設定が出て panel.legend に入る
+    at.selectbox(key="legend_loc_map0").set_value("upper left")
+    at.run()
+    assert at.session_state["panel_cfg_0"]["legend"]["loc"] == "upper left"
+    at.checkbox(key="tr_leg_date_map0_0").set_value(False)
+    at.run()
+    assert at.session_state["panel_cfg_0"]["layers"][0]["legend"]["with_date"] is False
+
+    # トラック毎の色 (中立キー → カラーマップ名、"cycle" → None)
+    at.selectbox(key="tr_cycle_map0_0").set_value("tab20")
+    at.run()
+    assert at.session_state["panel_cfg_0"]["layers"][0]["style"]["color_cycle"] == "tab20"
+    at.selectbox(key="tr_cycle_map0_0").set_value("cycle")
+    at.run()
+    assert at.session_state["panel_cfg_0"]["layers"][0]["style"]["color_cycle"] is None
+    at.selectbox(key="tr_cycle_map0_0").set_value("Set3")
+    at.run()
+    # 単色を指定すると color_cycle は None (selectbox 自体が出ない) で、凡例に注意書きが出る
+    at.checkbox(key="tr_coluse_map0_0").set_value(True)
+    at.run()
+    assert not at.exception
+    style = at.session_state["panel_cfg_0"]["layers"][0]["style"]
+    assert style["color"] and style["color_cycle"] is None
+    assert not [s for s in at.selectbox if s.key == "tr_cycle_map0_0"]
+    assert any("同じ色で名前だけ" in c.value for c in at.caption)
+    # 凡例を off に戻すと地図モードの凡例 expander も消え、panel.legend は既定に戻る
+    at.checkbox(key="tr_leg_map0_0").set_value(False)
+    at.run()
+    assert not [c for c in at.checkbox if c.key == "legend_show_map0"]
+    assert at.session_state["panel_cfg_0"]["legend"] == mc_config.default_legend()
+
+
+def test_track_legend_label_variable_selectbox(tmp_path):
+    """名前の変数が複数 (name と sid) あるデータでは「ラベルに使う変数」selectbox が出て
+    layer.legend.label_var に入る。既定は name (track_label_candidates の順)。個別選択の
+    ラベル変数の既定も同じ。"""
+    import numpy as np
+    import xarray as xr
+
+    lon = np.array([[130., 132., 134.], [150., 151., np.nan], [120., 121., 122.]])
+    lat = np.array([[10., 12., 14.], [5., 7., np.nan], [20., 21., 22.]])
+    time = np.full((3, 3), np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
+    time[0] = np.datetime64("2024-07-01T06", "ns") + np.arange(3) * np.timedelta64(6, "h")
+    time[1, :2] = np.datetime64("2024-08-15T00", "ns") + np.arange(2) * np.timedelta64(6, "h")
+    time[2] = np.datetime64("2024-09-01T00", "ns") + np.arange(3) * np.timedelta64(6, "h")
+    ds = xr.Dataset(
+        {"lon": (("storm", "date_time"), lon, {"units": "degrees_east"}),
+         "lat": (("storm", "date_time"), lat, {"units": "degrees_north"}),
+         "time": (("storm", "date_time"), time),
+         # sid をファイル順で name より前に置いても既定は name
+         "sid": ("storm", np.array(["2401", "2402", "2403"])),
+         "name": ("storm", np.array([b"ALPHA", b"", b"GAMMA"], dtype="S8"))})
+    # AppTest (別スレッド) が開くファイルを主スレッドで開き直さない (conftest.track_sample_copy_path)
+    path = str(tmp_path / "named_tracks.nc")
+    ds.to_netcdf(path)
+    ds.close()
+
+    at = _load_app(path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    assert not at.exception
+    at.radio(key="tr_how_map0_0").set_value("all")
+    at.run()
+    at.checkbox(key="tr_leg_map0_0").set_value(True)
+    at.run()
+    assert not at.exception
+    assert not at.error
+    sel = at.selectbox(key="tr_leg_lvar_map0_0")
+    assert sel.options == ["name", "sid"] and sel.value == "name"
+    assert at.session_state["panel_cfg_0"]["layers"][0]["legend"]["label_var"] == "name"
+    sel.set_value("sid")
+    at.run()
+    assert not at.exception
+    assert at.session_state["panel_cfg_0"]["layers"][0]["legend"]["label_var"] == "sid"
+    # 個別選択の候補ラベルの変数も同じ候補・同じ既定 (name)
+    at.checkbox(key="tr_pick_on_map0_0").set_value(True)
+    at.run()
+    assert at.selectbox(key="tr_pick_lvar_map0_0").value == "name"
+    labels = at.multiselect(key="tr_pick_map0_0").options
+    assert labels[0] == "0: ALPHA (2024-07-01)" and labels[1] == "1 (2024-08-15)"
+
+
+def test_legend_anchor_widget_maps_to_config(sample_path):
+    """凡例の座標指定: 「基準点 (x, y に置く凡例の角)」selectbox が panel.legend.anchor に入る
+    (既定 lower left = 従来どおり)。座標指定を外すと x/y は None に戻る (1 次元プロットで検証、
+    地図モードも同じ legend_settings_ui)。"""
+    at = _load_app(sample_path)
+    at.selectbox(key="plot_mode_0").set_value("line")
+    at.run()
+    assert not at.exception
+    cfg = at.session_state["panel_cfg_0"]
+    assert cfg["legend"]["anchor"] == "lower left" and cfg["legend"]["x"] is None
+    assert not [s for s in at.selectbox if s.key == "legend_anchor_line0"]
+    at.checkbox(key="legend_xy_line0").set_value(True)
+    at.run()
+    assert not at.exception
+    sel = at.selectbox(key="legend_anchor_line0")
+    assert sel.value == "lower left" and "upper left" in sel.options
+    at.number_input(key="legend_y_line0").set_value(1.0)
+    sel.set_value("upper left")
+    at.run()
+    assert not at.exception
+    legend = at.session_state["panel_cfg_0"]["legend"]
+    assert legend["x"] == 1.02 and legend["y"] == 1.0 and legend["anchor"] == "upper left"
+    at.checkbox(key="legend_xy_line0").set_value(False)
+    at.run()
+    legend = at.session_state["panel_cfg_0"]["legend"]
+    assert legend["x"] is None and legend["y"] is None
+
+
+def test_track_arrow_widgets_map_to_config(track_sample_path):
+    """トラックの「先端を矢印にする」: checkbox / slider が style.arrow に入る。off なら size は既定 12 で
+    slider は出ない (docs/track_arrow_plan.md)。"""
+    at = _load_app(track_sample_path)
+    at.selectbox(key="kind_map0_0").set_value("track")
+    at.run()
+    assert not at.exception
+    style = at.session_state["panel_cfg_0"]["layers"][0]["style"]
+    assert style["arrow"] == {"show": False, "size": 12.0}
+    assert not [s for s in at.slider if s.key == "tr_arrow_size_map0_0"]
+
+    at.checkbox(key="tr_arrow_map0_0").set_value(True)
+    at.run()
+    assert not at.exception
+    assert at.session_state["panel_cfg_0"]["layers"][0]["style"]["arrow"] == {"show": True, "size": 12.0}
+    at.slider(key="tr_arrow_size_map0_0").set_value(20.0)
+    at.run()
+    assert not at.exception
+    assert at.session_state["panel_cfg_0"]["layers"][0]["style"]["arrow"] == {"show": True, "size": 20.0}
+    # 線の太さ・透明度は矢じりにも効く (render.track_arrow_props が同じ style を読む)
+    at.slider(key="tr_lw_map0_0").set_value(2.5)
+    at.run()
+    style = at.session_state["panel_cfg_0"]["layers"][0]["style"]
+    assert style["linewidth"] == 2.5 and style["arrow"]["show"] is True
+    at.checkbox(key="tr_arrow_map0_0").set_value(False)
+    at.run()
+    assert at.session_state["panel_cfg_0"]["layers"][0]["style"]["arrow"]["show"] is False

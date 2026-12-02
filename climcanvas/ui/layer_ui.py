@@ -57,6 +57,19 @@ _SIDE_LABELS = {"both": "両側", "low": "左半分", "high": "右半分"}
 _TRACK_SELECT_LABELS = {"by_time": "発生年・月で選ぶ",
                         "by_index": "番号 (index) で選ぶ",
                         "all": "全トラック"}
+# トラック毎の色 (style.color_cycle、docs/track_legend_plan.md)。"cycle" = None (matplotlib の
+# カラーサイクル)、他は質的カラーマップ名 (描く本数で等間隔に取る)
+_TRACK_CYCLE_LABELS = {"cycle": "カラーサイクル (matplotlib 既定、10 色)",
+                       "tab10": "tab10 (10 色)",
+                       "tab20": "tab20 (20 色)",
+                       "tab20b": "tab20b (20 色)",
+                       "tab20c": "tab20c (20 色)",
+                       "Paired": "Paired (12 色)",
+                       "Set3": "Set3 (12 色)"}
+# トラックの閾値条件 (layer.threshold、docs/track_threshold_plan.md)
+_TRACK_TH_OP_LABELS = {"ge": "閾値以上", "le": "閾値以下"}
+_TRACK_TH_END_LABELS = {"track_end": "トラックの最後まで",
+                        "until_fail": "条件を満たさなくなった最初の点の手前まで"}
 # 負の線種の「正と同じ」/ 変数選択の「(なし)」の中立キー (番兵)
 _SAME_AS_POSITIVE = "same"
 _NONE_OPTION = "(none)"
@@ -1795,6 +1808,171 @@ def map_scatter_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
     return layer
 
 
+def _track_threshold_ui(ds, layer, lid, cand):
+    """トラックの「閾値で選ぶ・切り出す」(layer["threshold"]) の expander。
+
+    条件に使う変数が (なし) なら layer["threshold"] は既定のまま (variable None =
+    無効)。値は render.track_threshold_config / track_threshold_window が読む
+    (docs/track_threshold_plan.md)。閾値は変数の生の値 (maskout と同じ流儀)。
+    """
+    with st.expander(t("閾値で選ぶ・切り出す"), expanded=False):
+        if not cand:
+            st.caption(t("閾値条件に使える変数 (経度と同じ次元の数値変数) がありません"))
+            return
+        opts = [_NONE_OPTION] + cand
+        _reset_invalid_var_key(f"tr_thvar_{lid}", opts)
+        var = st.selectbox(
+            t("条件に使う変数"), opts, key=f"tr_thvar_{lid}",
+            format_func=lambda v, _none=t("(なし)"): (
+                _none if v == _NONE_OPTION else var_label(ds, v)),
+            help=t("この変数が閾値の条件を一度でも満たしたストームだけを描き、"
+                 "トラックは条件を初めて満たした点から始める (例: wmo_wind)"))
+        if var == _NONE_OPTION:
+            return
+        th = layer["threshold"]
+        th["variable"] = var
+        c1, c2 = st.columns(2)
+        th["op"] = c1.radio(t("閾値の条件"), list(_TRACK_TH_OP_LABELS),
+                            format_func=tr_labels(_TRACK_TH_OP_LABELS).get,
+                            key=f"tr_thop_{lid}")
+        th["value"] = float(c2.number_input(
+            t("閾値"), value=0.0, format="%g", key=f"tr_thval_{lid}",
+            help=t("変数の生の値 (例: wmo_wind なら kt)。点の色付けの値変換は"
+                 "適用されない")))
+        th["end"] = st.radio(t("どこまで描くか"), list(_TRACK_TH_END_LABELS),
+                             format_func=tr_labels(_TRACK_TH_END_LABELS).get,
+                             key=f"tr_thend_{lid}")
+        if th["end"] == "until_fail":
+            if st.checkbox(t("終了の閾値を別に指定"), value=False,
+                           key=f"tr_thend_on_{lid}",
+                           help=t("例: 64 kt 以上で選んで 34 kt 未満になる手前まで描く。"
+                                "指定しなければ開始と同じ閾値")):
+                th["end_value"] = float(st.number_input(
+                    t("終了の閾値"), value=0.0, format="%g",
+                    key=f"tr_thendval_{lid}"))
+        st.caption(t("欠損は判定に使わない (位置だけある点は区間内なら描く)。"
+                   "発生年・月や index の選択との AND。マスクアウト (点ごとの非表示) "
+                   "とは別で、その前に適用される"))
+
+
+def _track_pick_labels(ds, layer, sdim, cands, label_var):
+    """個別選択の multiselect の表示ラベル {index: "index: 名前 (発生日)"} を作る。
+
+    名前は label_var (ストーム次元だけを持つ文字列変数。bytes は decode)、発生日は
+    時刻変数 (layer.time_var、無ければ経度と同じ次元の datetime64 変数) の最初の
+    有効時刻。無いものは省く。
+    """
+    names = {}
+    if label_var:
+        vals = ds[label_var].values
+        for i in cands:
+            v = vals[i]
+            names[i] = (v.decode("utf-8", "replace") if isinstance(v, (bytes, np.bytes_))
+                        else str(v)).strip()
+    dates = {}
+    lon_dims = ds[layer["lon_var"]].dims
+    tv = layer.get("time_var")
+    if not (tv and tv in ds.variables):
+        tv = next((str(n) for n, v in ds.variables.items()
+                   if v.dims == lon_dims and np.issubdtype(v.dtype, np.datetime64)), None)
+    if tv:
+        others = [d for d in ds[tv].dims if d != sdim]
+        gen = (ds[tv].min(others, skipna=True) if others else ds[tv]).values
+        for i in cands:
+            if not np.isnat(gen[i]):
+                dates[i] = np.datetime_as_string(gen[i], unit="D")
+    out = {}
+    for i in cands:
+        s = str(i)
+        if names.get(i):
+            s += f": {names[i]}"
+        if i in dates:
+            s += f" ({dates[i]})"
+        out[i] = s
+    return out
+
+
+def _track_legend_ui(ds, layer, lid):
+    """「凡例 (ストーム名)」expander (layer["legend"]、docs/track_legend_plan.md)。
+
+    on でトラック毎の線にストーム名のラベルが付き、パネルの凡例に載る (位置・文字サイズは
+    地図モードの「凡例」expander = panel["legend"]。app.py が凡例 on のレイヤーがあるときだけ
+    出す)。ラベルの変数はストーム次元だけを持つ文字列変数 (track_label_candidates、複数なら
+    選ばせる。1 つなら None = 自動で同じ結果)。
+    """
+    lg = layer["legend"]
+    with st.expander(t("凡例 (ストーム名)"), expanded=False):
+        lg["show"] = st.checkbox(
+            t("凡例にストーム名を表示"), value=False, key=f"tr_leg_{lid}",
+            help=t("トラック毎の線にストーム名のラベルを付け、パネルの凡例に載せる。"
+                   "凡例の位置・文字サイズは「地図・グリッド線」セクションの「凡例」で変える"))
+        if not lg["show"]:
+            return
+        label_vars = mc_dataset.track_label_candidates(ds, layer.get("storm_dim"))
+        if len(label_vars) > 1:
+            _reset_invalid_var_key(f"tr_leg_lvar_{lid}", label_vars)
+            lg["label_var"] = st.selectbox(
+                t("ラベルに使う変数"), label_vars, key=f"tr_leg_lvar_{lid}",
+                help=t("値が空のストームは次の候補 (name → sid の順)、どれも無ければ #index"))
+        elif not label_vars:
+            st.caption(t("ストーム名の変数 (ストーム次元だけを持つ文字列変数) が無いので、"
+                         "ラベルは #index になります"))
+        lg["with_date"] = st.checkbox(
+            t("発生日を付ける"), value=True, key=f"tr_leg_date_{lid}",
+            help=t("時刻変数の最初の有効時刻を「名前 (2026-07-19)」の形で付ける"))
+        if layer["style"].get("color"):
+            st.caption(t("線の色を指定しているので、凡例は同じ色で名前だけが並びます"))
+
+
+def _track_pick_ui(ds, layer, lid, dsid, sdim):
+    """候補から個別のストームを選ぶ (layer["storm_pick"]、docs/track_storm_pick_plan.md)。
+
+    候補 = この時点の track_storm_indices (発生年・月 / index / 全部 → 閾値条件)。
+    checkbox が off なら storm_pick = None (候補を全部描く)。on で空なら [] (何も
+    描かない) として warning。保存されていた選択のうち候補に無い index は落とす
+    (multiselect は選択肢に無い値を受け付けない)。
+    """
+    layer["storm_pick"] = None
+    if not st.checkbox(t("候補から個別に選ぶ"), value=False, key=f"tr_pick_on_{lid}",
+                       help=t("発生年・月や index で絞った候補 (閾値条件の後) の中から、"
+                            "描くストームを選ぶ")):
+        return
+    cands = mc_render.track_storm_indices(layer, {dsid: ds})
+    cands = [i for i in cands if i is not None]
+    if not cands:
+        layer["storm_pick"] = []
+        st.caption(t("候補がありません (選択条件に合うトラックが無い)"))
+        return
+    # 名前に使える変数 (ストーム次元だけを持つ文字列変数。name → sid → ファイル順)。
+    # 複数なら選ばせる (既定 = 先頭)。凡例のラベル (_track_legend_ui) と同じ候補
+    label_vars = mc_dataset.track_label_candidates(ds, sdim)
+    label_var = None
+    if len(label_vars) > 1:
+        _reset_invalid_var_key(f"tr_pick_lvar_{lid}", label_vars)
+        label_var = st.selectbox(t("候補のラベルに使う変数"), label_vars,
+                                 key=f"tr_pick_lvar_{lid}")
+    elif label_vars:
+        label_var = label_vars[0]
+    labels = _track_pick_labels(ds, layer, sdim, cands, label_var)
+    key = f"tr_pick_{lid}"
+    stored = st.session_state.get(key)
+    if stored:
+        kept = [int(i) for i in stored if int(i) in labels]
+        if len(kept) < len(stored):
+            st.session_state[key] = kept
+            st.caption(t("保存されていた選択のうち候補に無い {n} 本を外しました",
+                       n=len(stored) - len(kept)))
+    picked = st.multiselect(t("描くストーム"), cands, key=key,
+                            format_func=lambda i, _l=labels: _l.get(i, str(i)),
+                            placeholder=t("候補から選ぶ"))
+    layer["storm_pick"] = [int(i) for i in picked]
+    if not picked:
+        st.warning(t("描くストームを選んでください (選ぶまで何も描きません)"))
+    if len(cands) > 1000:
+        st.caption(t("候補が {n} 本あります。先に発生年・月や閾値で絞ると選びやすくなります",
+                   n=len(cands)))
+
+
 def _agg_fixed_ui(ds, x_var, y_var, p):
     """agg_2d 共通: x/y で共通でない次元を固定する UI (共通次元は全て集計)。"""
     common = set(ds[x_var].dims) & set(ds[y_var].dims)
@@ -2548,10 +2726,18 @@ def track_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
     layer["lon_var"] = c1.selectbox(t("経度の変数"), lon_c, key=f"tr_lon_{lid}")
     layer["lat_var"] = c2.selectbox(t("緯度の変数"), lat_c, key=f"tr_lat_{lid}")
     dims = list(ds[layer["lon_var"]].dims)
+    # 閾値条件に使える変数: 経度と同じ次元の数値変数。lon / lat 自身も含める
+    # (「20°N を越えた点から描く」のような使い方のため。IBTrACS のように座標に
+    # 昇格した lat / lon も ds.variables なら拾える)
+    cand_th = [str(name) for name, v in ds.variables.items()
+               if set(v.dims) == set(dims) and v.dtype.kind in "fiu"]
     if len(dims) >= 2:
+        # help は実際の変数名と次元名で書く (IBTrACS なら lon(storm, date_time))
         sdim = st.selectbox(
             t("トラックを区別する次元"), dims, index=0, key=f"tr_sdim_{lid}",
-            help=t("ストーム番号などの次元。残りの次元が軌跡 (時刻) 方向になる"))
+            help=t("{var}({dims}) のうちどちらがストームを区別する次元かを選ぶ。"
+                   "残りの次元が軌跡 (時刻) 方向になる",
+                   var=layer["lon_var"], dims=", ".join(dims)))
         layer["storm_dim"] = sdim
         n = int(ds.sizes[sdim])
         # 発生年・月で選ぶには datetime64 の時刻変数 (経度と同じ次元) が必要
@@ -2602,10 +2788,15 @@ def track_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
             hi = int(cc2.number_input(t("終了 index"), 0, n - 1, min(9, n - 1),
                                       key=f"tr_hi_{lid}"))
             layer["storm_range"] = [lo, max(lo, hi)]
+        # 閾値条件 (本数の表示より前に置き、表示を閾値後の本数にする)
+        _track_threshold_ui(ds, layer, lid, cand_th)
+        # 候補 (年・月 / index / 全部 → 閾値条件) から個別のストームを選ぶ
+        _track_pick_ui(ds, layer, lid, dsid, sdim)
         # 選択本数のフィードバック (位置が全欠損で描けないトラックも知らせる)
         _idxs = mc_render.track_storm_indices(layer, {dsid: ds})
         if not _idxs or _idxs == [None]:
-            if not _idxs:
+            # 個別選択が on で空 (= 選ぶまで何も描かない) のときは _track_pick_ui が知らせ済み
+            if not _idxs and layer.get("storm_pick") != []:
                 st.warning(t("選択条件に合うトラックがありません"))
         else:
             _others = [d for d in ds[layer["lon_var"]].dims if d != sdim]
@@ -2622,12 +2813,25 @@ def track_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
                     n_sel=len(_idxs), n_drawable=_drawable))
             else:
                 st.caption(t("選択中のトラック: {n} 本", n=len(_idxs)))
+    else:
+        # 1 本もの (経度変数が 1 次元) でも閾値条件で区間を切り出せる
+        _track_threshold_ui(ds, layer, lid, cand_th)
     s = layer["style"]
-    if st.checkbox(t("線の色を指定"), value=False, key=f"tr_coluse_{lid}",
-                   help=t("off でトラック毎に自動で色が変わる "
-                        "(matplotlib カラーサイクル)")):
+    use_color = st.checkbox(t("線の色を指定"), value=False, key=f"tr_coluse_{lid}",
+                            help=t("off でトラック毎に自動で色が変わる "
+                                 "(matplotlib カラーサイクル)"))
+    if use_color:
         s["color"] = color_selector(t("線の色"), "#1f77b4", key=f"tr_col_{lid}",
                                     meta_store=s, meta_key="color")
+    else:
+        # トラック毎の色 (style.color_cycle、docs/track_legend_plan.md)。単色のときは出さない
+        cyc = st.selectbox(
+            t("トラック毎の色"), list(_TRACK_CYCLE_LABELS),
+            format_func=tr_labels(_TRACK_CYCLE_LABELS).get, key=f"tr_cycle_{lid}",
+            help=t("matplotlib のカラーサイクルは 10 色なので 11 本目から色が重複する。"
+                   "tab20 などを選ぶと描く本数で 0〜1 を等間隔に取るので "
+                   "20 本までは全部違う色になる"))
+        s["color_cycle"] = None if cyc == "cycle" else cyc
     s["linewidth"] = float(st.slider(t("線の太さ"), 0.1, 5.0, 1.5, 0.1,
                                      key=f"tr_lw_{lid}"))
     s["linestyle"] = st.selectbox(t("線種"), list(LINESTYLE_LABELS),
@@ -2635,6 +2839,17 @@ def track_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
                                   key=f"tr_ls_{lid}")
     s["alpha"] = float(st.slider(t("透明度 (alpha)"), 0.0, 1.0, 1.0, 0.05,
                                  key=f"tr_alpha_{lid}"))
+    # 先端の矢じり (style.arrow、docs/track_arrow_plan.md)。色・太さ・透明度は線と同じ
+    arrow_on = st.checkbox(
+        t("先端を矢印にする"), value=False, key=f"tr_arrow_{lid}",
+        help=t("描いた区間の最後の点に進行方向の矢じりを付ける。閾値で切り出した区間や"
+               "マスクアウトの後の終点に付く。有効な点が 1 つだけのトラックや最後の 2 点が"
+               "同じ位置のトラックには付かない"))
+    s["arrow"] = {"show": arrow_on, "size": 12.0}
+    if arrow_on:
+        s["arrow"]["size"] = float(st.slider(t("矢じりの大きさ (pt)"), 4.0, 30.0, 12.0, 1.0,
+                                             key=f"tr_arrow_size_{lid}"))
+    _track_legend_ui(ds, layer, lid)
     # 値変数の候補: lon と同じ次元をもつ数値変数 (風速・気圧など)。
     # maskout と観測点の色付けで共用する
     lon_dims = set(ds[layer["lon_var"]].dims)

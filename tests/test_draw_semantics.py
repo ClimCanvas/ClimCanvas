@@ -701,6 +701,121 @@ def test_track_points_coords_values_and_line_count():
                                val_c[keep])
 
 
+# --- 1-15b: track の閾値条件 — 選ばれる本数と各線の区間 [i0, i1) ---
+
+def _track_lines_finite_lons(ax):
+    """各 Line2D の有限な経度の列 (描かれた区間) を返す。"""
+    out = []
+    for ln in ax.lines:
+        x = np.asarray(ln.get_xdata(), dtype=float)
+        out.append(x[np.isfinite(x)].tolist())
+    return out
+
+
+def test_track_threshold_selects_storms_and_trims_lines():
+    """wind 50 kt 以上に達したストームだけ (storm 0)、線は達した点 (index 2) から最後まで。"""
+    ds = _track_ds()
+    _use(ds)
+    panel = mc_config.default_panel()
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "threshold": {"variable": "wind", "op": "ge", "value": 50.0,
+                             "end": "track_end", "end_value": None}})
+    tr["style"]["points"].update({"variable": "wind"})
+    panel["layers"] = [tr]
+    fig = _render(panel)
+    ax = fig.axes[0]
+    assert _track_lines_finite_lons(ax) == [[134.0, 136.0, 138.0, 140.0]]
+    from matplotlib.collections import PathCollection
+    pcs = [c for c in ax.collections if isinstance(c, PathCollection)]
+    offsets = np.asarray(pcs[0].get_offsets())
+    np.testing.assert_allclose(offsets[:, 0], [134.0, 136.0, 138.0, 140.0])
+    np.testing.assert_allclose(np.asarray(pcs[0].get_array(), dtype=float),
+                               [50.0, 60.0, 70.0, 80.0])
+
+
+def test_track_threshold_until_fail_and_le():
+    """le (以下) + until_fail: storm 0 は 30 (index 0) だけ、storm 1 は全点 (欠損は判定に使わない)。"""
+    ds = _track_ds()
+    _use(ds)
+    panel = mc_config.default_panel()
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm",
+               "threshold": {"variable": "wind", "op": "le", "value": 35.0,
+                             "end": "until_fail", "end_value": None}})
+    panel["layers"] = [tr]
+    fig = _render(panel)
+    assert _track_lines_finite_lons(fig.axes[0]) == [[130.0], [150.0, 151.0, 152.0, 153.0]]
+    # 終了閾値の別指定: 40 kt 以上で始め 55 kt 未満になる手前まで → storm 0 の index 1 だけ
+    tr["threshold"] = {"variable": "wind", "op": "ge", "value": 40.0,
+                       "end": "until_fail", "end_value": 55.0}
+    fig = _render(panel)
+    assert _track_lines_finite_lons(fig.axes[0]) == [[132.0]]
+
+
+# --- 1-15c: track の凡例 — 線のラベル・色 (color_cycle)・凡例の項目数 ---
+
+def _track_legend_ds() -> xr.Dataset:
+    """3 ストーム: 名前あり (bytes) / 無名 (sid にフォールバック) / 名前あり、発生時刻は
+    2024-07-01 / 2024-08-15 / 全 NaT。"""
+    lon = np.array([[130., 132., 134.], [150., 151., np.nan], [120., 121., 122.]])
+    lat = np.array([[10., 12., 14.], [5., 7., np.nan], [20., 21., 22.]])
+    time = np.full((3, 3), np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
+    time[0] = np.datetime64("2024-07-01T06", "ns") + np.arange(3) * np.timedelta64(6, "h")
+    time[1, :2] = np.datetime64("2024-08-15T00", "ns") + np.arange(2) * np.timedelta64(6, "h")
+    return xr.Dataset(
+        {"lon": (("storm", "obs"), lon, {"units": "degrees_east"}),
+         "lat": (("storm", "obs"), lat, {"units": "degrees_north"}),
+         "time": (("storm", "obs"), time),
+         "name": ("storm", np.array([b" ALPHA", b"", b"GAMMA"], dtype="S8")),
+         "sid": ("storm", np.array(["2401", "2402", "2403"]))})
+
+
+def test_track_legend_labels_colors_and_entries():
+    """凡例 on: 線のラベル = 名前 (発生日)、無名は sid、NaT は日付なし。色 = tab20 の等間隔、
+    凡例の項目数 = 描いた本数。凡例 off: ラベル無し・凡例無し (既存の図は不変)。"""
+    ds = _track_legend_ds()
+    _use(ds)
+    panel = mc_config.default_panel()
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm"})
+    tr["legend"]["show"] = True
+    tr["style"]["color_cycle"] = "tab20"
+    tr["style"]["points"]["show"] = False
+    panel["layers"] = [tr]
+    fig = _render(panel)
+    ax = fig.axes[0]
+    assert [ln.get_label() for ln in ax.lines] == [
+        "ALPHA (2024-07-01)", "2402 (2024-08-15)", "GAMMA"]
+    expected = plt.get_cmap("tab20")(np.linspace(0, 1, 3))
+    for ln, col in zip(ax.lines, expected):
+        np.testing.assert_allclose(ln.get_color(), col)
+    assert ax.get_legend() is not None
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == [
+        ln.get_label() for ln in ax.lines]
+    # 発生日なし + ラベル変数を sid に。index 範囲で 2 本 → 色は 2 本で等間隔 (= 両端)
+    tr["legend"].update({"with_date": False, "label_var": "sid"})
+    tr["storm_range"] = [1, 2]
+    ax = _render(panel).axes[0]
+    assert [ln.get_label() for ln in ax.lines] == ["2402", "2403"]
+    np.testing.assert_allclose([ln.get_color() for ln in ax.lines],
+                               plt.get_cmap("tab20")(np.linspace(0, 1, 2)))
+    # 単色 (color 指定) なら color_cycle は使わない。凡例は同色で名前が並ぶ (要決定 5)
+    tr["style"]["color"] = "#d62728"
+    ax = _render(panel).axes[0]
+    assert {ln.get_color() for ln in ax.lines} == {"#d62728"}
+    assert len(ax.get_legend().get_texts()) == 2
+    # パネル側の凡例 off → ラベルは付くが凡例は描かない
+    panel["legend"]["show"] = False
+    assert _render(panel).axes[0].get_legend() is None
+    # レイヤーの凡例 off (既定) → ラベル無し (matplotlib の既定 "_childN") で凡例も無し
+    panel["legend"]["show"] = True
+    tr["legend"]["show"] = False
+    ax = _render(panel).axes[0]
+    assert all(ln.get_label().startswith("_") for ln in ax.lines)
+    assert ax.get_legend() is None
+
+
 # --- 1-16: map_scatter — offsets = 格子点、色 = 変数値 (変換込み) ---
 
 def test_map_scatter_grid_offsets_and_values():
@@ -3358,3 +3473,93 @@ def test_layer_time_fixed_stays_through_animation_frames():
         next(iter(mc_render.iter_frames(cfg, _DATASETS, time_values=_TIME_DS_TIMES)))
     assert ei.value.msg_id == "selection_not_in_index"
     assert ei.value.params["value"] == _TIME_DS_TIMES[0]
+
+
+# --- 凡例の位置: 座標指定の基準点 (legend.anchor、docs/track_legend_plan.md 要決定 6) ---
+
+def test_legend_kwargs_anchor():
+    """x/y 指定時は bbox_to_anchor + loc = anchor (既定・旧設定のキー無しは lower left)。
+    x/y が無ければ anchor は使わず loc プリセットのまま。"""
+    kw = mc_render.legend_kwargs({"show": True, "loc": "upper right", "x": 1.02, "y": 1.0,
+                                  "anchor": "upper left"})
+    assert kw == {"loc": "upper left", "bbox_to_anchor": (1.02, 1.0)}
+    # 旧設定 (anchor キー無し) と None は左下角 = 従来どおり
+    assert mc_render.legend_kwargs({"x": 1.02, "y": 0.0})["loc"] == "lower left"
+    assert mc_render.legend_kwargs({"x": 1.02, "y": 0.0, "anchor": None})["loc"] == "lower left"
+    # 座標指定が無ければ loc プリセット (anchor は無視)、fontsize はあるときだけ
+    assert mc_render.legend_kwargs({"loc": "best", "anchor": "upper left"}) == {"loc": "best"}
+    assert mc_render.legend_kwargs({"loc": "best", "fontsize": 9, "x": None, "y": 1.0}) == {
+        "loc": "best", "fontsize": 9}
+    # 実際の描画: 凡例の基準点が左上角になる (matplotlib の loc コード 2 = upper left)
+    ds = _track_legend_ds()
+    _use(ds)
+    panel = mc_config.default_panel()
+    panel["legend"].update({"x": 1.02, "y": 1.0, "anchor": "upper left"})
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm"})
+    tr["legend"]["show"] = True
+    panel["layers"] = [tr]
+    leg = _render(panel).axes[0].get_legend()
+    assert leg._loc == 2
+    assert tuple(leg.get_bbox_to_anchor()._bbox.bounds[:2]) == (1.02, 1.0)
+
+
+# --- 1-15d: track の先端の矢じり — 数・位置 (投影面の最後の 2 点)・色 (docs/track_arrow_plan.md) ---
+
+def _track_arrow_ds() -> xr.Dataset:
+    """4 ストーム: 通常 (3 点) / 2 点 (末尾 NaN) / 有効点 1 つ / 停滞 (最後の 2 点が同じ位置)。"""
+    lon = np.array([[130., 132., 134.], [150., 151., np.nan],
+                    [120., np.nan, np.nan], [140., 141., 141.]])
+    lat = np.array([[10., 12., 14.], [5., 7., np.nan],
+                    [20., np.nan, np.nan], [30., 31., 31.]])
+    wind = np.array([[30., 45., 60.], [20., 25., np.nan],
+                     [40., np.nan, np.nan], [10., 10., 10.]])
+    return xr.Dataset(
+        {"lon": (("storm", "obs"), lon, {"units": "degrees_east"}),
+         "lat": (("storm", "obs"), lat, {"units": "degrees_north"}),
+         "wind": (("storm", "obs"), wind, {"units": "kt"})})
+
+
+def test_track_arrow_heads_positions_and_colors():
+    """矢じりは有効点が 2 つ以上で停滞でないトラックだけ (4 本中 2 本)。xy / xytext = 投影した
+    最後の 2 点、色・太さは線と同じ、大きさは style.arrow.size。maskout で終点が変わる。off なら無し。"""
+    import cartopy.crs as ccrs
+    import matplotlib.colors as mcolors
+    from matplotlib.text import Annotation
+
+    ds = _track_arrow_ds()
+    _use(ds)
+    panel = mc_config.default_panel()
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat", "storm_dim": "storm"})
+    tr["style"].update({"linewidth": 2.0, "alpha": 0.7, "color_cycle": "tab20"})
+    tr["style"]["arrow"] = {"show": True, "size": 14.0}
+    panel["layers"] = [tr]
+    fig = _render(panel)
+    ax = fig.axes[0]
+    anns = [t for t in ax.texts if isinstance(t, Annotation)]
+    assert len(anns) == 2
+    expected = [([132., 134.], [12., 14.]), ([150., 151.], [5., 7.])]
+    for ann, ln, (lo, la) in zip(anns, ax.lines[:2], expected):
+        p = ax.projection.transform_points(ccrs.PlateCarree(), np.array(lo), np.array(la))
+        np.testing.assert_allclose(ann.xy, p[1, :2])
+        np.testing.assert_allclose(ann.xyann, p[0, :2])
+        assert ann.arrow_patch.get_mutation_scale() == 14.0
+        assert ann.get_zorder() == mc_render.TRACK_ARROW_ZORDER
+        np.testing.assert_allclose(ann.arrow_patch.get_facecolor(),
+                                   mcolors.to_rgba(ln.get_color(), 0.7))
+        assert ann.arrow_patch.get_linewidth() == 2.0
+    # maskout で storm 0 の 3 点目 (60 kt) を消すと終点が 2 点目に移る
+    tr["style"]["maskout"] = {"variable": "wind", "below": None, "above": 55.0}
+    ax = _render(panel).axes[0]
+    anns = [t for t in ax.texts if isinstance(t, Annotation)]
+    assert len(anns) == 2
+    p = ax.projection.transform_points(ccrs.PlateCarree(), np.array([130., 132.]),
+                                       np.array([10., 12.]))
+    np.testing.assert_allclose(anns[0].xy, p[1, :2])
+    np.testing.assert_allclose(anns[0].xyann, p[0, :2])
+    # off (既定) なら矢じり無し。線の本数は変わらない
+    tr["style"]["arrow"]["show"] = False
+    ax = _render(panel).axes[0]
+    assert not [t for t in ax.texts if isinstance(t, Annotation)]
+    assert len(ax.lines) == 4

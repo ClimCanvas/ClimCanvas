@@ -615,3 +615,34 @@ def test_layer_time_fixed_entry(datasets):
     assert _by_type(mc_notes.collect_notes(_figure(panel), datasets), "layer_time_fixed") == [
         n for n in _by_type(mc_notes.collect_notes(_figure(panel), datasets), "layer_time_fixed")
         if n["layer_index"] == 2]
+
+
+def test_track_threshold_entry(datasets):
+    """track の閾値条件は 1 項目 (変数・以上/以下・閾値・終点・終了閾値)。無効なら項目なし。"""
+    from climcanvas.ui import notes_ui
+    tr = mc_config.default_track_layer("ds0")
+    tr.update({"lon_var": "lon", "lat_var": "lat",
+               "threshold": {"variable": "wind", "op": "ge", "value": 64.0,
+                             "end": "until_fail", "end_value": None}})
+    notes = mc_notes.collect_notes(_figure(_map_panel(tr)), datasets)
+    assert [(n["type"], n["variables"]) for n in notes] == [("track_threshold", ["wind"])]
+    n = notes[0]
+    assert (n["variable"], n["op"], n["value"], n["end"], n["end_value"]) == \
+        ("wind", "ge", 64.0, "until_fail", 64.0)      # 終了閾値の別指定なし = 開始と同じ
+    assert "64" in notes_ui._body(n) and "未満" in notes_ui._body(n)
+    tr["threshold"].update({"op": "le", "value": 980.0, "end_value": 995.0})
+    n = mc_notes.collect_notes(_figure(_map_panel(tr)), datasets)[0]
+    assert (n["op"], n["value"], n["end_value"]) == ("le", 980.0, 995.0)
+    assert "995" in notes_ui._body(n) and "超" in notes_ui._body(n)
+    tr["threshold"].update({"end": "track_end"})
+    assert "最後まで" in notes_ui._body(mc_notes.collect_notes(_figure(_map_panel(tr)), datasets)[0])
+    # maskout と併用すれば 2 項目 (閾値 → maskout の順)
+    tr["style"]["maskout"] = {"variable": "wind", "below": 30.0, "above": None}
+    assert [n["type"] for n in mc_notes.collect_notes(_figure(_map_panel(tr)), datasets)] == \
+        ["track_threshold", "maskout"]
+    # 無効 (value None / 旧設定のキー無し) なら項目なし
+    tr["style"]["maskout"] = {"variable": None, "below": None, "above": None}
+    tr["threshold"]["value"] = None
+    assert mc_notes.collect_notes(_figure(_map_panel(tr)), datasets) == []
+    tr.pop("threshold")
+    assert mc_notes.collect_notes(_figure(_map_panel(tr)), datasets) == []

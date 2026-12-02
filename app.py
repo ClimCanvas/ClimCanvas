@@ -813,7 +813,11 @@ _curvilinear = mc_dataset.is_curvilinear(ds, roles)
 # に沿って内挿する断面。docs/section_extension_plan.md)。時間断面は従来どおり出さない
 if roles["vertical"] and (roles["lon"] or roles["lat"]):
     mode_options.append("vsec")
-if (roles["time"] and (roles["vertical"] or roles["lat"] or roles["lon"])
+# 時刻役割は**次元座標**であること — IBTrACS の time(storm, date_time) のような 2 次元の
+# 補助座標 (featureType = trajectory) では時刻の軸が作れない (time_labels_and_values が
+# 2 次元配列で落ちる、2026-12-01)
+if (roles["time"] and roles["time"] in ds.dims
+        and (roles["vertical"] or roles["lat"] or roles["lon"])
         and not _curvilinear):
     mode_options.append("tsec")
 # 1次元プロットは座標を持つ次元が1つ以上あれば常に可能
@@ -822,8 +826,8 @@ if any(d in ds.coords for d in ds.dims):
 # 1次元プロット(集計): lat/lon 次元を持たない数値変数があれば可能
 if mc_dataset.nongeo_variables(ds, roles):
     mode_options.append("dist")
-# 2次元プロット (散布図): 変数が1つでも可能 (x軸とy軸に同じ変数を選べる)
-if len(list(ds.data_vars)) >= 1:
+# 2次元プロット (散布図): 数値変数が1つでも可能 (x軸とy軸に同じ変数を選べる)
+if any(mc_dataset.is_plottable_variable(ds[v]) for v in ds.data_vars):
     mode_options.append("scatter")
 # 2次元プロット(集計): lat/lon 次元を持たない数値変数があれば可能
 if mc_dataset.nongeo_variables(ds, roles):
@@ -1112,6 +1116,9 @@ _RENDER_ERROR_LABELS = {
         "散布図を描けません: 変数 {var} に固定されていない次元 {dims} が"
         "残っています (点 {n_points} 個に対し値 {n_values} 個)。"
         "残りの次元 (時刻など) を固定してください",
+    "track_threshold_len_mismatch":
+        "閾値の変数 {var} の値の数 ({n_values}) がトラックの点の数 ({n_points}) と"
+        "違います。経度の変数と同じ次元の変数を選んでください",
     "maskout_var_missing":
         "マスク変数 {var} がデータセットにありません",
     "maskout_var_extra_dims":
@@ -1982,8 +1989,13 @@ def _map_projection_ui(ds, roles, mode_key):
     # では全格子点を含む経緯度の矩形)。全球データは従来どおり (全球表示。極投影は
     # 半球、Lambert は固定の中緯度領域)。保存済みセッションはチェック状態を持つので
     # 影響しない
-    _bounds = (mc_dataset.lonlat_bounds(ds, roles)
-               if roles["lat"] and roles["lon"] else None)
+    # 経緯度の変数名は座標役割、無ければトラック候補 (lonlat_variable_names)。lat/lon が
+    # 座標でない (役割が付かない) ベストトラック — RSMC Tokyo・同梱の sample_besttrack —
+    # でも地図モードはトラックのために開くので、roles だけを見て `ds[roles["lon"]]` を
+    # 読むと `ds[None]` で落ちる (KeyError: No variable named None、2026-12-02)。
+    # 範囲の初期値はトラック全体の範囲 (IBTrACS のように lat/lon が座標のデータと同じ)
+    _lonlat = mc_dataset.lonlat_variable_names(ds, roles)
+    _bounds = mc_dataset.lonlat_bounds(ds, roles)
     data_regional = _bounds is not None and not _bounds["global"]
     # 2 次元座標格子は領域未指定でも render が「全格子点の投影座標の範囲」を表示範囲に
     # する (余白なしの長方形) ので、範囲指定の既定は OFF (ユーザー提案 2026-09-24)。
@@ -2006,8 +2018,6 @@ def _map_projection_ui(ds, roles, mode_key):
                                      "パディングの影響を受けない")):
         if proj_name == "Orthographic":
             st.warning(t("Orthographic図法では表示範囲の制限は適用されません (データの切り出しのみ)。"))
-        lons = ds[roles["lon"]].values
-        lats = ds[roles["lat"]].values
         # 極投影では対応する半球・全経度を初期値にする (投影を変えるとリセット)
         if data_regional:
             # 領域データ: lonlat_bounds の範囲 (経度は全点を含む最小の弧。日付変更線を
@@ -2015,9 +2025,16 @@ def _map_projection_ui(ds, roles, mode_key):
             # 全周 0–360 / -180–180)
             lat_min_default, lat_max_default = _bounds["lat_min"], _bounds["lat_max"]
             lon_min_default, lon_max_default = _bounds["lon_min"], _bounds["lon_max"]
+        elif _lonlat is not None:
+            # 全球データ: 経緯度の生の min/max (NaN パディングのあるトラックは無視)
+            lons = ds[_lonlat[0]].values
+            lats = ds[_lonlat[1]].values
+            lat_min_default, lat_max_default = float(np.nanmin(lats)), float(np.nanmax(lats))
+            lon_min_default, lon_max_default = float(np.nanmin(lons)), float(np.nanmax(lons))
         else:
-            lat_min_default, lat_max_default = float(lats.min()), float(lats.max())
-            lon_min_default, lon_max_default = float(lons.min()), float(lons.max())
+            # 経緯度の変数が無い (地図モードの入場条件からは来ない): 全球
+            lat_min_default, lat_max_default = -90.0, 90.0
+            lon_min_default, lon_max_default = 0.0, 360.0
         # 単一観測点などデータが1点しかないと min == max の退化領域に
         # なる (set_extent が特異)。±5° の窓を初期値にする
         if lat_min_default == lat_max_default:
@@ -2438,12 +2455,18 @@ def _map_mode_ui(datasets, ds, roles, mode_key):
 
         map_cfg = _map_settings_ui(mode_key, proj_name, is_polar, projection)
         map_cfg["section_paths"] = _section_overlay_ui(mode_key)
+        # 凡例 (位置・文字サイズ、1 次元系と同じ expander) は凡例を使うレイヤー
+        # (トラックのストーム名) があるときだけ出す (docs/track_legend_plan.md)
+        legend = (legend_settings_ui(mode_key)
+                  if mc_render.map_legend_active({"layers": layers_cfg}) else None)
 
     panel = mc_config.default_panel()
     panel["selection"] = selection
     panel["region"] = region
     panel["projection"] = projection
     panel["map"] = map_cfg
+    if legend is not None:
+        panel["legend"] = legend
     panel["layers"] = layers_cfg
     return panel, selection, time_label_settings
 
@@ -2974,7 +2997,8 @@ def _line_mode_ui(datasets, ds, roles, mode_key):
                 if (x_lo, x_hi) != (min(xv), max(xv)):
                     ranges[x_dim] = [x_lo, x_hi]
 
-    variables_by_ds = {dsid: [str(v) for v in d.data_vars if x_dim in d[v].dims]
+    variables_by_ds = {dsid: [str(v) for v in d.data_vars if x_dim in d[v].dims
+                              and mc_dataset.is_plottable_variable(d[v])]
                         for dsid, d in datasets.items()}
     canonical_id = next(iter(datasets))
     if not variables_by_ds[canonical_id]:
@@ -3141,8 +3165,10 @@ def _agg_mode_ui(datasets, ds, roles, mode_key):
 
 def _scatter_mode_ui(datasets, ds, roles, mode_key):
     """2次元プロット (scatter) モードのパネル設定 UI (描画タイプで散布図 / heatmap)。"""
-    variables = [str(v) for v in ds.data_vars]
-    variables_by_ds = {dsid: [str(v) for v in d.data_vars]
+    variables = [str(v) for v in ds.data_vars
+                 if mc_dataset.is_plottable_variable(ds[v])]
+    variables_by_ds = {dsid: [str(v) for v in d.data_vars
+                              if mc_dataset.is_plottable_variable(d[v])]
                         for dsid, d in datasets.items()}
     if len(variables) < 1:
         st.error(t("2次元プロットには変数が1つ以上必要です。"))

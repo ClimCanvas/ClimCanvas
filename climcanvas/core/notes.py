@@ -30,6 +30,11 @@ ui/notes_ui.py が訳す)。
   "value": float, "mask_variable": str | None}``
   値で描かない設定 (fill / hatch / contour / heatmap の maskout、track の maskout)。
   below / above は描画変数の値 (値の変換後)、var_* は別変数 mask_variable の生の値。
+- ``{"type": "track_threshold", ..., "variable": str, "op": "ge"|"le",
+  "value": float, "end": "track_end"|"until_fail", "end_value": float}``
+  track の閾値条件 (layer.threshold、docs/track_threshold_plan.md): 条件変数の
+  生の値が閾値以上 (以下) に一度でも達したストームだけを、達した点から描く。
+  end_value は until_fail のときの終了閾値 (別指定が無ければ value と同じ)。
 - ``{"type": "vector_mask", ..., "value": float}`` ベクトルの |V| がこの値以下の
   矢印を描かない (style.mask_below)。
 - ``{"type": "vector_no_rotation", ...}`` 2 次元座標格子 (curvilinear) の
@@ -62,6 +67,7 @@ from __future__ import annotations
 from .dataset import detect_coord_roles, horizontal_dims, is_curvilinear
 from .render import (RenderError, averaging_slice, effective_averages, grid_spacing_km,
                      layer_averaging_stats, line_uses_secondary_axis, maskout_var_config,
+                     track_threshold_config,
                      section_path_length_km, section_path_spec, section_terrain_spec,
                      section_x_lonlat, terrain_enabled, vector_v_dataset_id)
 
@@ -205,6 +211,18 @@ def _track_maskout_entries(layer: dict, base: dict) -> list[dict]:
             out.append({**base, "type": "maskout", "variables": _layer_variables(layer),
                         "cond": cond, "value": float(m[key]), "mask_variable": var})
     return out
+
+
+def _track_threshold_entries(layer: dict, base: dict) -> list[dict]:
+    """track の閾値条件 (layer["threshold"]): 条件変数の生の値によるストームの選択と区間の切り出し。"""
+    th = track_threshold_config(layer)
+    if th is None:
+        return []
+    ev = th["value"] if th.get("end_value") is None else th["end_value"]
+    return [{**base, "type": "track_threshold", "variables": [th["variable"]],
+             "variable": th["variable"], "op": th.get("op") or "ge",
+             "value": float(th["value"]), "end": th.get("end") or "track_end",
+             "end_value": float(ev)}]
 
 
 def _vector_entries(layer: dict, base: dict, datasets: dict) -> list[dict]:
@@ -536,6 +554,7 @@ def collect_notes(figure_config: dict, datasets: dict) -> list[dict]:
             notes.extend(_time_fixed_entries(panel, layer, lbase, datasets))
             notes.extend(_transform_entries(panel, layer, lbase))
             if layer.get("kind") == "track":
+                notes.extend(_track_threshold_entries(layer, lbase))
                 notes.extend(_track_maskout_entries(layer, lbase))
             else:
                 notes.extend(_maskout_entries(layer.get("style") or {}, lbase,
