@@ -199,6 +199,30 @@ def test_render_rejects_wrong_kind_for_plot_type(files, tmp_path):
     assert code == 1 and "cannot be used in plot_type 'line_1d'" in out
 
 
+def test_render_track_overlay_on_grid_dataset(files, tmp_path):
+    """格子データ (ds0) の地図にトラック専用データ (ds1) を重ねた封筒が validate と render を通る。
+
+    回帰テスト (2026-12-07): アプリと同じ軸座標の整合性チェックが ds1 に lat / lon 役割を
+    要求して `error: ds1 に lat 役割の座標がありません` で止まった。
+    """
+    env = ME.EXAMPLES["map_fill_contour"]()
+    track_env = ME.EXAMPLES["map_track"]()
+    env["datasets"].append({"id": "ds1", "path": "sample_besttrack.nc"})
+    for entry in env["datasets"]:
+        entry["path"] = os.path.relpath(files[os.path.basename(entry["path"])], tmp_path)
+    track_layer = track_env["figure_config"]["panels"][0]["layers"][0]
+    track_layer["dataset_id"] = "ds1"
+    env["figure_config"]["panels"][0]["layers"].append(track_layer)
+    env_path = tmp_path / "overlay.json"
+    env_path.write_text(json.dumps(env, ensure_ascii=False), encoding="utf-8")
+    code, out, _ = _run(["validate", str(env_path)])
+    assert code == 0, out
+    png = tmp_path / "overlay.png"
+    code, out, _ = _run(["render", str(env_path), "-o", str(png)])
+    assert code == 0, out
+    assert png.exists()
+
+
 # ---------- schema / inspect / 入口 ----------
 
 def test_schema_command_matches_module(tmp_path):

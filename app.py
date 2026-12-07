@@ -3473,10 +3473,10 @@ _grid_diff_notes = []
 for _panel in panels_cfg:
     if not _panel.get("layers"):
         continue
-    # ベクトル系は y 成分だけ別 dataset を参照できるので layer["dataset_id"]
-    # だけでなく layer_dataset_ids で集める
-    used_ids_set = {dsid for layer in _panel["layers"]
-                    for dsid in mc_render.layer_dataset_ids(layer)}
+    # ベクトル系は y 成分だけ別 dataset を参照できるので layer["dataset_id"] だけでなく
+    # 集める。トラック (自分の経緯度変数を読み、座標役割を持たないことが多い) は検査の
+    # 対象外 (render.axis_check_dataset_ids)
+    used_ids_set = set(mc_render.axis_check_dataset_ids(_panel["layers"]))
     used_ids_ordered = [item["id"] for item in st.session_state["datasets"]
                          if item["id"] in used_ids_set]
     if len(used_ids_ordered) > 1:

@@ -747,6 +747,33 @@ def test_track_only_dataset_region_defaults(track_sample_path, track_sample_copy
     assert at.session_state["panel_cfg_0"]["region"]["lat_min"] == b["lat_min"]
 
 
+def test_track_overlay_on_grid_dataset(sample_path, track_sample_path):
+    """格子データ (ds0) の地図にトラック専用データ (ds1) のトラックを重ねられる。
+
+    回帰テスト (2026-12-07): 描画直前の軸座標の整合性チェックがトラック専用 dataset にも
+    lat / lon 役割を要求し、「`ds1` に `lat` 役割の座標がありません」で描画が止まった。
+    """
+    at = _load_app(sample_path)
+    at.text_input(key="_new_file_path").set_value(track_sample_path)
+    at.run()
+    _button(at, "add_file").set_value(True)
+    at.run()
+    assert not at.exception
+    assert [d["id"] for d in at.session_state["datasets"]] == ["ds0", "ds1"]
+    # レイヤー 2 をトラックにして ds1 を選ぶ
+    _button(at, "add_map0").set_value(True)
+    at.run()
+    at.selectbox(key="kind_map0_1").set_value("track")
+    at.run()
+    at.selectbox(key="tr_map0_1_ds").set_value("ds1")
+    at.run()
+    assert not at.exception
+    assert not at.error, [e.value for e in at.error]
+    layers = at.session_state["panel_cfg_0"]["layers"]
+    assert [(l["kind"], l["dataset_id"]) for l in layers] == [("fill", "ds0"), ("track", "ds1")]
+    assert layers[1]["lon_var"] == "lon" and layers[1]["lat_var"] == "lat"
+
+
 def test_common_edit_mode_layer_structure_sync(sample_path):
     """全パネル共通モード: レイヤーの追加・削除・種類変更も他パネルへ反映される。
 

@@ -7,6 +7,15 @@ and of the generated scripts. Releases before 1.0 were internal development
 versions and are not listed, and changes to the project website (home page,
 manual, FAQ, gallery) are not listed either.
 
+## 1.07.1 — 2026-12-08
+
+### Fixed
+
+- A track layer from a best-track file (RSMC Tokyo, IBTrACS) can again be overlaid on a map whose
+  fill or contour comes from a different, gridded file. The pre-render coordinate check demanded
+  latitude/longitude coordinates from the track file as well and stopped with "ds1 has no coordinate
+  in the lat role"; the same check in `python -m climcanvas validate` / `render` is fixed too.
+
 ## 1.07 — 2026-12-07
 
 ### Added

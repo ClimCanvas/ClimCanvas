@@ -129,8 +129,8 @@ def open_datasets(entries: list[dict], cfg: dict | None = None
         # パネルごとの軸座標の値チェック (アプリの描画直前と同じ)
         from climcanvas.core import render as mc_render
         for panel in cfg.get("panels") or []:
-            used = list(dict.fromkeys(d for layer in (panel.get("layers") or [])
-                                      for d in mc_render.layer_dataset_ids(layer)))
+            # トラック専用 dataset (座標役割なし) は検査の対象外 (アプリと同じ)
+            used = mc_render.axis_check_dataset_ids(panel.get("layers") or [])
             if len(used) < 2:
                 continue
             if panel.get("plot_type") == "horizontal_map":
@@ -239,6 +239,8 @@ def _semantic_problems(cfg: dict, entries: list[dict], check_data: bool) -> list
                                   f"installed, or ~/.climcanvas/cmaps)", "warning"))
         for dim in (panel.get("selection") or {}):
             for layer in panel.get("layers") or []:
+                if layer.get("kind") == "track":
+                    continue  # トラックはパネルの selection を使わない (render._layer_selection_refs と同じ)
                 ds = datasets.get(layer.get("dataset_id"))
                 if ds is not None and dim not in ds.dims and dim not in ds.coords:
                     problems.append(P(f"$.panels[{i}].selection", f"dimension {dim!r} is not in dataset "

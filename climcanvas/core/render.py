@@ -735,6 +735,32 @@ def layer_dataset_ids(layer: dict) -> list[str]:
     return ids
 
 
+# パネルの描画軸の座標を dataset 側に要求しないレイヤー種別。トラックは lon_var / lat_var で
+# 自分の経緯度変数を読む (RSMC Tokyo / IBTrACS の lat / lon は storm × date_time の変数で、
+# 座標役割としては検出されない) ので、地図の lat / lon 役割の検査から外す
+_LAYER_KINDS_WITHOUT_AXIS_COORDS = frozenset({"track"})
+
+
+def axis_check_dataset_ids(layers: list[dict]) -> list[str]:
+    """パネルの描画軸 (地図の lat / lon、断面の x / y) の座標役割を dataset に要求する
+    レイヤーが参照する dataset id (レイヤー順・重複なし)。
+
+    app.py / cli.py の軸座標の整合性チェック (`dataset.align_dim_names` の axis_roles) は
+    `layer_dataset_ids` を直接集めずにこれを使う。トラック専用 dataset (座標役割なし) を
+    格子データに重ねたとき、「lat 役割の座標がありません」で止まらないようにするため
+    (2026-12-07)。dataset を**開く**側 (cli.open_datasets の id 集め・curvilinear 判定) は
+    トラックも要るので `layer_dataset_ids` のまま。
+    """
+    ids: list[str] = []
+    for layer in layers:
+        if layer.get("kind") in _LAYER_KINDS_WITHOUT_AXIS_COORDS:
+            continue
+        for dsid in layer_dataset_ids(layer):
+            if dsid not in ids:
+                ids.append(dsid)
+    return ids
+
+
 def check_vector_shapes(u, v, layer: dict) -> None:
     """選択後の u / v が同じ格子 (次元名・形状) でなければ RenderError。
 

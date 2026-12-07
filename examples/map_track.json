@@ -1,10 +1,10 @@
 {
   "format": "climcanvas-handoff/1",
-  "created": "2026-12-07",
+  "created": "2026-12-08",
   "generator": {
     "name": "scripts/make_examples.py"
   },
-  "climcanvas_version": "1.07",
+  "climcanvas_version": "1.07.1",
   "datasets": [
     {
       "id": "ds0",

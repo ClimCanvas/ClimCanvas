@@ -138,3 +138,33 @@ def test_script_emits_rename_call(sample_path):
     assert "ds0 = xr.open_dataset('a.nc', decode_timedelta=False)" in script
     # rename 指定が無い ds0 には .rename() は付かない
     assert "ds0 = xr.open_dataset('a.nc').rename" not in script
+
+
+def test_axis_check_skips_track_only_dataset(sample_path, track_sample_copy_path):
+    """格子データ (ds0) にトラック専用データ (ds1、lat/lon 役割なし) を重ねても軸検査で止まらない。
+
+    回帰テスト (2026-12-07): RSMC Tokyo のベストトラックを SST の地図に重ねると、描画直前の
+    軸座標の整合性チェックが ds1 にも lat / lon 役割を要求して「`ds1` に `lat` 役割の座標が
+    ありません」で止まった。トラックは lon_var / lat_var で自分の経緯度変数を読むので、検査の
+    対象 dataset は `render.axis_check_dataset_ids` で集める (track を除く)。
+    """
+    from climcanvas.core import render as mc_render
+    ds0 = mc_dataset.open_dataset(sample_path)
+    ds1 = mc_dataset.open_dataset(track_sample_copy_path)
+    assert mc_dataset.detect_coord_roles(ds1)["lat"] is None  # トラック専用 = 役割なし
+    datasets = {"ds0": ds0, "ds1": ds1}
+    fill = mc_config.default_fill_layer("ds0", "t")
+    track = mc_config.default_track_layer("ds1")
+    track.update(lon_var="lon", lat_var="lat", storm_dim="storm")
+    # 全 dataset を検査すると止まる (= 以前の挙動)
+    _, _, _, errors = mc_dataset.align_dim_names(datasets, ["ds0", "ds1"], axis_roles=["lat", "lon"])
+    assert errors and "ds1" in errors[0]
+    # 検査対象はトラックを除いた dataset だけ
+    used = mc_render.axis_check_dataset_ids([fill, track])
+    assert used == ["ds0"]
+    _, _, _, errors = mc_dataset.align_dim_names(datasets, used, axis_roles=["lat", "lon"])
+    assert errors == []
+    # ベクトルの v 成分の dataset は引き続き集める (順序はレイヤー順・重複なし)
+    vec = mc_config.default_vector_layer("ds0", "u", "v")
+    vec["v_dataset_id"] = "ds1"
+    assert mc_render.axis_check_dataset_ids([track, vec, fill]) == ["ds0", "ds1"]
