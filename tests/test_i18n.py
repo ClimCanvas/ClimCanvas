@@ -292,7 +292,7 @@ def test_language_switch_keeps_panel_config(sample_path):
     assert cfg_en == cfg_ja, "言語切替で panel 設定が変わった (保存値にラベル依存が残っている)"
 
 
-@pytest.mark.parametrize("lang", ["en", "zh_CN", "ko"])
+@pytest.mark.parametrize("lang", ["en", "zh_CN", "ko", "es"])
 def test_non_ja_ui_renders_and_works(lang, sample_path):
     """各言語に切り替えた状態でモード変更・再構築が例外なく動く。"""
     at = _load_app(sample_path)

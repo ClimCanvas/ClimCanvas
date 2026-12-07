@@ -107,6 +107,7 @@ def _texts_config():
     panel = mc_config.default_panel()
     panel["selection"] = {"time": "2024-01-01T06:00:00", "level": 500.0}
     panel["title"] = "with text annotations"
+    panel["title_loc"] = "right"          # タイトルの位置 (set_title の loc) も画像一致で検証
     layer = mc_config.default_fill_layer("ds0", "t")
     layer["style"].update({"cmap": "viridis", "vmin": 230.0, "vmax": 300.0, "levels": 11})
     panel["layers"] = [layer]
@@ -509,6 +510,27 @@ def _contour_hide_levels_config():
         "emphasis": {"levels": [4860.0, 4980.0], "linewidth": 0.0,
                      "color": None}})
     panel["layers"] = [contour]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _contour_single_level_config():
+    """レベルの直接指定が 1 本だけの等値線 (0 線・等温線 1 本の用途、2026-12-07)。
+    単色 + 強調と、カラーマップの線色 + extend + ラベル + カラーバー on (1 本ではカラーバーを
+    付けない = render.contour_has_colorbar)。タイトルは左寄せ (title_loc)。"""
+    panel = mc_config.default_panel()
+    panel["selection"] = {"time": "2024-01-01T00:00:00", "level": 500.0}
+    panel["title"] = "single-level contours"
+    panel["title_loc"] = "left"
+    c1 = mc_config.default_contour_layer("ds0", "z")
+    c1["style"].update({"levels": [4700.0], "color": "#d00000", "linewidth": 2.0,
+                        "emphasis": {"levels": [4700.0], "linewidth": 3.0, "color": None}})
+    c2 = mc_config.default_contour_layer("ds0", "t")
+    c2["style"].update({"levels": [250.0], "use_cmap": True, "cmap": "viridis", "extend": "both",
+                        "labels": {"show": True, "fontsize": 7, "fmt": "%.0f K"}})
+    c2["style"]["colorbar"]["show"] = True
+    panel["layers"] = [c1, c2]
     cfg = mc_config.default_figure_config()
     cfg["panels"] = [panel]
     return cfg
@@ -3542,7 +3564,7 @@ def _maskout_var_config():
     _simple_config, _rich_config, _land_foreground_config, _texts_config,
     _robinson_config, _equal_earth_config, _npolar_config, _npolar_sector_config,
     _orthographic_config, _ortho_contour_only_config, _neg_contour_config,
-    _contour_emphasis_config, _contour_hide_levels_config,
+    _contour_emphasis_config, _contour_hide_levels_config, _contour_single_level_config,
     _vsection_contour_emphasis_cmap_config,
     _cmap_contour_config, _value_transform_config, _pcolormesh_fill_config,
     _maskout_map_config, _vsection_maskout_config, _maskout_var_config,
@@ -3598,7 +3620,7 @@ def _maskout_var_config():
 ], ids=["simple", "rich-layers", "land-foreground", "texts",
         "robinson", "equal-earth", "npolar", "npolar-sector", "orthographic",
         "ortho-contour-only", "neg-contour",
-        "contour-emphasis", "contour-hide-levels",
+        "contour-emphasis", "contour-hide-levels", "contour-single-level",
         "vsection-contour-emphasis-cmap",
         "cmap-contour", "value-transform",
         "pcolormesh-fill",
@@ -4184,6 +4206,23 @@ def test_unsorted_fill_levels_raise(sample_path):
         with pytest.raises(mc_render.RenderError) as ei:
             mc_scriptgen.generate_script(cfg, datasets, {"ds0": sample_path})
         assert ei.value.msg_id == "levels_invalid"
+    # 等値線 (線) は 1 本だけでも引ける。空・未整列・重複は contour_levels_invalid
+    def _with_contour(levels):
+        cfg = _simple_config()
+        contour = mc_config.default_contour_layer("ds0", "z")
+        contour["style"]["levels"] = levels
+        cfg["panels"][0]["layers"].append(contour)
+        return cfg
+    for bad in ([10.0, 0.0, 5.0], [5.0, 5.0, 10.0], []):
+        with pytest.raises(mc_render.RenderError) as ei:
+            mc_render.render_figure(_with_contour(bad), datasets)
+        assert ei.value.msg_id == "contour_levels_invalid"
+        with pytest.raises(mc_render.RenderError) as ei:
+            mc_scriptgen.generate_script(_with_contour(bad), datasets, {"ds0": sample_path})
+        assert ei.value.msg_id == "contour_levels_invalid"
+    ok = _with_contour([4700.0])
+    plt.close(mc_render.render_figure(ok, datasets))
+    assert "levels=[4700.0]," in mc_scriptgen.generate_script(ok, datasets, {"ds0": sample_path})
 
 
 def test_layout_missing_defaults_to_single_panel(sample_path, tmp_path):

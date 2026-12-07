@@ -10,7 +10,7 @@ import streamlit as st
 from climcanvas.core import config as mc_config
 from climcanvas.core import dataset as mc_dataset
 from climcanvas.core import render as mc_render
-from climcanvas.ui.constants import (GL_LINESTYLE_LABELS, KIND_LABELS,
+from climcanvas.ui.constants import (GL_LINESTYLE_LABELS, KIND_LABELS, TITLE_LOC_LABELS,
                                      LINESTYLE_LABELS, PRESSURE_UNITS)
 from climcanvas.ui.i18n import current_lang, t, tr_labels
 from climcanvas.ui.layer_ui import LAYER_UI, _default_dim_index
@@ -23,7 +23,7 @@ from climcanvas.ui.widgets import (color_selector, coord_label,
 # 選択肢の表示ラベル (中立キー → 日本語)。保存値は中立キー側 (i18n 第1段階)
 _COORD_LABELS = {"axes": "図に対する相対位置 (axes)",
                  "data": "データ座標 (地図は経度・緯度)"}
-_TL_LOC_LABELS = {"left": "左", "center": "中央", "right": "右"}
+_TL_LOC_LABELS = TITLE_LOC_LABELS      # 時刻表示の位置 (タイトルの位置と同じ選択肢)
 _TICK_MODE_LABELS = {"auto": "自動", "interval": "等間隔 (0 で非表示)",
                      "positions": "位置を直接指定"}
 _REFLINE_ORI_LABELS = {"y": "横線 (y 一定)", "x": "縦線 (x 一定)"}

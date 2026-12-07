@@ -198,7 +198,7 @@ def app_mode() -> str:
 
 
 def default_ui_lang() -> str:
-    """起動時の UI 言語 ("ja" / "en" / "zh_CN" / "ko") を返す。
+    """起動時の UI 言語 ("ja" / "en" / "zh_CN" / "ko" / "es") を返す。
 
     app.py が最初の widget より前に session_state["ui_lang"] の初期値として入れる。利用者は
     サイドバーの selectbox でいつでも切り替えられ、起動時プリセットに ui_lang が保存されて

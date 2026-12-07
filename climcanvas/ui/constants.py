@@ -86,6 +86,8 @@ LINESTYLE_LABELS = {"solid": "実線", "dashed": "破線",
 # line レイヤーは「なし」(マーカーのみ表示) も選択可能 (matplotlib の linestyle='None')
 LINE_LAYER_LINESTYLE_LABELS = {**LINESTYLE_LABELS, "None": "なし"}
 GL_LINESTYLE_LABELS = {":": "点線", "-": "実線", "--": "破線"}
+# タイトル (panel.title_loc) と時刻表示 (time_label.loc) の位置 = matplotlib set_title の loc
+TITLE_LOC_LABELS = {"left": "左", "center": "中央", "right": "右"}
 # Natural Earth の解像度 (map.resolution)。海岸線・国境線・陸域・海域に共通
 NE_RESOLUTION_LABELS = {"auto": "自動 (表示範囲に応じて)", "110m": "低 (1:110m)",
                         "50m": "中 (1:50m)", "10m": "高 (1:10m)"}

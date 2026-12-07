@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ClimCanvas/ClimCanvas/schema/handoff.schema.json",
+  "title": "ClimCanvas handoff envelope",
+  "description": "A figure_config together with the netCDF files it refers to. 'datasets' maps layer dataset_id values to files (a path, a glob pattern or a .lst list file; relative paths are resolved from the envelope's directory). 'notes' records what an agent changed or dropped when it re-drew a figure for ClimCanvas.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "climcanvas-handoff/1"
+    },
+    "created": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "generator": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "climcanvas_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "datasets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "coord_files": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "figure_config": {
+      "$ref": "https://github.com/ClimCanvas/ClimCanvas/schema/figure_config.schema.json"
+    },
+    "notes": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "format",
+    "datasets",
+    "figure_config"
+  ],
+  "additionalProperties": false
+}

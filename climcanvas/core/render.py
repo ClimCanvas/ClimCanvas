@@ -54,6 +54,9 @@ class RenderError(ValueError):
         "levels_invalid":
             "Color levels (style.levels) must be two or more ascending, "
             "non-duplicated values: {levels!r}",
+        "contour_levels_invalid":
+            "Contour levels (style.levels) must be one or more ascending, "
+            "non-duplicated values: {levels!r}",
         "unsupported_projection": "Unsupported projection: {name}",
         "lon_range_dateline":
             "The longitude range [{lo:g}, {hi:g}] crosses the dateline, but "
@@ -414,24 +417,28 @@ def maskout_var_config(style: dict):
     return str(var), below, above
 
 
-def require_increasing_levels(levels) -> list[float]:
-    """境界値リスト (levels) が2個以上かつ狭義単調増加であることを検証して返す。
+def require_increasing_levels(levels, min_count: int = 2) -> list[float]:
+    """境界値リスト (levels) が min_count 個以上かつ狭義単調増加であることを検証して返す。
 
+    fill (contourf / BoundaryNorm は境界が 2 個以上必要) は既定の 2、contour (線) は
+    1 本でも引ける (0 線だけ・28 ℃ の等温線 1 本など、2026-12-07) ので min_count=1 で呼ぶ。
     UI (parse_float_list) は整列・重複除去済みを渡すので、これは設定 JSON を
     手編集した場合のガード。matplotlib の生エラー (Contour levels must be
     increasing 等) より原因の分かるメッセージを出す。render と scriptgen の
     両方から呼ぶ。
     """
     vals = [float(v) for v in levels]
-    if len(vals) < 2 or any(b <= a for a, b in zip(vals, vals[1:])):
-        raise RenderError("levels_invalid", levels=list(levels))
+    if len(vals) < min_count or any(b <= a for a, b in zip(vals, vals[1:])):
+        raise RenderError("levels_invalid" if min_count >= 2 else "contour_levels_invalid",
+                          levels=list(levels))
     return vals
 
 
-def fill_levels(style: dict):
+def fill_levels(style: dict, min_count: int = 2):
     """vmin/vmax が指定されていれば等間隔レベル列、なければ分割数をそのまま返す。
 
-    levels がリスト (境界値の直接指定) のときは検証して返す。
+    levels がリスト (境界値の直接指定) のときは検証して返す (min_count 個以上。
+    contour_levels からは 1 で呼ばれる)。
     """
     vmin, vmax = style.get("vmin"), style.get("vmax")
     n = style.get("levels", 21)
@@ -439,7 +446,7 @@ def fill_levels(style: dict):
         if vmin is not None and vmax is not None:
             return np.linspace(vmin, vmax, n)
         return n
-    return require_increasing_levels(n)
+    return require_increasing_levels(n, min_count)
 
 
 def fill_alpha(style: dict):
@@ -464,8 +471,23 @@ def contour_levels(style: dict):
     if vmin is not None and vmax is not None and interval:
         return np.arange(vmin, vmax + 0.5 * interval, interval)
     if style.get("levels") is not None:
-        return fill_levels(style)
+        return fill_levels(style, min_count=1)   # 等値線は 1 本だけでも引ける
     return None
+
+
+def contour_has_colorbar(style: dict) -> bool:
+    """等値線レイヤーにカラーバーを付けるか (render/scriptgen 共用)。
+
+    条件は use_cmap かつ colorbar キーあり (新スキーマのみ。旧設定は従来どおり
+    カラーバーなし)。ただし解決後のレベルが 1 本だけのときは付けない —
+    matplotlib の colorbar は ContourSet の境界が 2 個以上ある前提で、1 本では
+    描画時に IndexError で落ちる (3.10.8 で確認、2026-12-07)。1 本の線に色の
+    目盛りを出す意味も薄い。
+    """
+    if not (style.get("use_cmap") and "colorbar" in style):
+        return False
+    lv = contour_levels(style)
+    return lv is None or isinstance(lv, int) or len(lv) >= 2
 
 
 def matplotlib_auto_levels(zmin: float, zmax: float, n: int, *, filled: bool,
@@ -3093,12 +3115,28 @@ def save_animation_mp4(figure_config: dict, datasets: dict[str, xr.Dataset],
             raise RuntimeError(f"ffmpeg failed:\n{result.stderr}")
 
 
+def title_kwargs(panel: dict) -> dict:
+    """panel.title を ax.set_title() に渡す kwargs (loc / fontsize)。render / scriptgen 共用。
+
+    loc は title_loc (left / center / right)。center (matplotlib の既定) と未指定
+    (旧 config) は渡さない — 旧設定の図と生成スクリプトを変えないため。
+    fontsize も None (未指定) なら渡さず rcParams (axes.titlesize) に任せる。
+    時刻表示 (time_label) も set_title なので、同じ loc にすると後から描く時刻表示が
+    タイトルを置き換える (UI が警告を出す)。
+    """
+    kw = {}
+    loc = panel.get("title_loc")
+    if loc and loc != "center":
+        kw["loc"] = loc
+    fs = panel.get("title_fontsize")
+    if fs:
+        kw["fontsize"] = fs
+    return kw
+
+
 def _set_title(ax, panel: dict):
     if panel.get("title"):
-        if panel.get("title_fontsize"):
-            ax.set_title(panel["title"], fontsize=panel["title_fontsize"])
-        else:
-            ax.set_title(panel["title"])
+        ax.set_title(panel["title"], **title_kwargs(panel))
 
 
 def text_annotation_kwargs(t: dict) -> dict:
@@ -3947,8 +3985,9 @@ def _contour_artist(fig, ax, da, xname: str, yname: str, style: dict,
         if label_zorder is not None:
             for _t in texts:
                 _t.set_zorder(label_zorder)
-    # colorbar キーは新スキーマのみが持つ (旧設定は従来どおりカラーバーなし)
-    if style.get("use_cmap") and "colorbar" in style:
+    # colorbar キーは新スキーマのみが持つ (旧設定は従来どおりカラーバーなし)。
+    # レベル 1 本のときも付けない (contour_has_colorbar)
+    if contour_has_colorbar(style):
         return _add_colorbar(fig, ax, cs, style.get("colorbar", {}))
     return None
 

@@ -527,7 +527,7 @@ def cmap_section_ui(s, p, preview_fn, *, default_levels="0, 5, 10, 15, 20",
 
 
 def fill_levels_ui(s, p, preview_fn, var_suffix="", default_nlev=21,
-                   zero_white=False):
+                   zero_white=False, min_levels=2):
     """fill 式のレベル指定 UI (fill / contour 共用)。
 
     ☑ レベルを等間隔にする (既定 ON): ☑ 値の範囲を自動 (横に「データ範囲」)
@@ -544,6 +544,8 @@ def fill_levels_ui(s, p, preview_fn, var_suffix="", default_nlev=21,
     default_*_layer の levels と揃える)。
     zero_white=True (fill のみ) で「ゼロ近傍を白にする」checkbox を出して
     s["zero_white"] に書き込む (contour は線が白=不可視になるため出さない)。
+    min_levels は直接指定の最少個数: fill は 2 (contourf の境界)、contour は 1
+    (0 線や等温線 1 本だけを引く。render.require_increasing_levels と同じ閾値、2026-12-07)。
 
     戻り値は参考表示の placeholder {"range": st.empty, "levels": st.empty}
     (等間隔 OFF では None)。「データ範囲」「描画レベル」の文言は layer が
@@ -569,6 +571,18 @@ def fill_levels_ui(s, p, preview_fn, var_suffix="", default_nlev=21,
         s["levels"] = int(st.number_input(t("カラーレベル数"), 3, 60, default_nlev,
                                           key=f"nlev_{p}"))
         slots["levels"] = st.empty()
+    elif min_levels <= 1:
+        # 等値線: 1 本だけでもよい (カラーバーは 1 本では付かない = render.contour_has_colorbar)
+        _lv_list = parse_float_list(st.text_input(
+            t("レベル (カンマ区切り)"), value="0, 3, 4, 6, 10",
+            key=f"fill_lvls_{p}",
+            help=t("等値線を引く値。昇順に整列・重複除去される。1個だけでもよい "
+                 "(0 線や等温線 1 本など)。不等間隔も可。指定時は値の範囲 (最小値・最大値) "
+                 "は使われない。カラーマップの線色でもレベルが1個のときカラーバーは出ない")))
+        if _lv_list:
+            s["levels"] = _lv_list
+        else:
+            st.warning(t("レベルは1個以上の数値をカンマ区切りで入力してください"))
     else:
         _lv_list = parse_float_list(st.text_input(
             t("レベル (カンマ区切り)"), value="0, 3, 4, 6, 10",
@@ -727,7 +741,7 @@ def contour_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
         return transformed_range(f"cont_{lid}", float(pv.min()), float(pv.max()))
 
     slots = fill_levels_ui(s, f"cont_{lid}", _preview_range, var_suffix=f"_{var}",
-                           default_nlev=11)
+                           default_nlev=11, min_levels=1)
     if s["use_cmap"]:
         s["extend"] = st.selectbox(
             t("extend (範囲外の扱い)"), ["neither", "both", "min", "max"],

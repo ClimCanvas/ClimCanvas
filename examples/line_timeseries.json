@@ -1,0 +1,208 @@
+{
+  "format": "climcanvas-handoff/1",
+  "created": "2026-12-07",
+  "generator": {
+    "name": "scripts/make_examples.py"
+  },
+  "climcanvas_version": "1.07",
+  "datasets": [
+    {
+      "id": "ds0",
+      "path": "../data/sample/sample_1d_time.nc"
+    }
+  ],
+  "figure_config": {
+    "figure": {
+      "figsize": [
+        8.0,
+        3.5
+      ],
+      "dpi": 100,
+      "font_family": null,
+      "layout": {
+        "nrows": 1,
+        "ncols": 1,
+        "mosaic": null,
+        "width_ratios": null,
+        "height_ratios": null,
+        "hspace": null,
+        "wspace": null,
+        "left": null,
+        "right": null,
+        "bottom": null,
+        "top": null
+      },
+      "shared_colorbar": {
+        "show": false,
+        "label": null,
+        "location": "right",
+        "shrink": 1.0,
+        "aspect": 30.0,
+        "pad": null,
+        "label_fontsize": null,
+        "tick_fontsize": null,
+        "outline_width": null,
+        "tick_width": null,
+        "label_pad": null,
+        "tick_pad": null,
+        "flip_ticks": false,
+        "label_opposite": false
+      }
+    },
+    "panels": [
+      {
+        "panel_id": "a",
+        "plot_type": "line_1d",
+        "title": "Observed and modelled temperature",
+        "title_fontsize": null,
+        "title_loc": "center",
+        "time_label": {
+          "show": false,
+          "text": null,
+          "loc": "left",
+          "format": null,
+          "fontsize": null
+        },
+        "texts": [],
+        "markers": [],
+        "label": {
+          "show": false,
+          "text": "(a)",
+          "x": 0.0,
+          "y": 1.02,
+          "fontsize": 12,
+          "weight": "bold",
+          "color": "#000000",
+          "ha": "left",
+          "va": "bottom"
+        },
+        "box_aspect": null,
+        "x_dim": "time",
+        "selection": {},
+        "ranges": {},
+        "axis": {
+          "x_label": null,
+          "y_label": "Temperature [K]",
+          "x_lim": null,
+          "y_lim": null,
+          "log_x": false,
+          "log_y": false,
+          "invert_x": false,
+          "invert_y": false,
+          "swap_y_sides": false,
+          "y2_label": null,
+          "y2_lim": null,
+          "log_y2": false,
+          "invert_y2": false,
+          "y2_tick_interval": null,
+          "y2_tick_positions": null,
+          "y2_tick_labels": null,
+          "show_y2_minor_ticks": false,
+          "show_y2_ticklabels": true,
+          "y2_align_value": null,
+          "time_axis_format": "%m-%d",
+          "tight_x": false,
+          "tight_y": false,
+          "cyclic_x": false,
+          "bar_mode": "overlap",
+          "bar_dodge_gap": 0.05,
+          "label_fontsize": null,
+          "label_color": null,
+          "label_weight": "normal",
+          "label_italic": false,
+          "label_pad": null,
+          "x_label_rotation": null,
+          "y_label_rotation": null,
+          "tick_fontsize": null,
+          "show_x_ticklabels": true,
+          "show_y_ticklabels": true,
+          "x_tick_rotation": 0.0,
+          "y_tick_rotation": 0.0,
+          "x_tick_interval": null,
+          "y_tick_interval": null,
+          "x_tick_positions": null,
+          "y_tick_positions": null,
+          "x_tick_labels": null,
+          "y_tick_labels": null,
+          "show_x_minor_ticks": false,
+          "show_y_minor_ticks": false,
+          "tick_width": null,
+          "grid": {
+            "show_x": false,
+            "show_y": true,
+            "color": "gray",
+            "width": 0.5,
+            "linestyle": ":",
+            "show_y2": false
+          }
+        },
+        "legend": {
+          "show": true,
+          "loc": "upper left",
+          "fontsize": null,
+          "x": null,
+          "y": null,
+          "anchor": "lower left"
+        },
+        "frame": {
+          "show_top": true,
+          "show_bottom": true,
+          "show_left": true,
+          "show_right": true,
+          "width": null,
+          "color": null
+        },
+        "background": {
+          "color": null,
+          "spans": [],
+          "reflines": []
+        },
+        "layers": [
+          {
+            "kind": "line",
+            "dataset_id": "ds0",
+            "variable": "obs",
+            "x_dim": null,
+            "selection": {},
+            "time_fixed": false,
+            "averages": {},
+            "style": {
+              "color": "#1f77b4",
+              "linewidth": 1.5,
+              "linestyle": "solid",
+              "marker": "o",
+              "marker_size": 3.0,
+              "label": "Observation",
+              "value_scale": 1.0,
+              "value_offset": 0.0,
+              "secondary_y": false
+            }
+          },
+          {
+            "kind": "line",
+            "dataset_id": "ds0",
+            "variable": "model",
+            "x_dim": null,
+            "selection": {},
+            "time_fixed": false,
+            "averages": {},
+            "style": {
+              "color": "#d62728",
+              "linewidth": 1.5,
+              "linestyle": "dashed",
+              "marker": null,
+              "marker_size": null,
+              "label": "Model",
+              "value_scale": 1.0,
+              "value_offset": 0.0,
+              "secondary_y": false
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "notes": [
+    "1-D plot (line_1d): two line layers from one file, legend labels in style.label."
+  ]
+}

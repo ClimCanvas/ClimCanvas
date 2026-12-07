@@ -326,9 +326,11 @@ _ROUNDTRIP_MODES = {
     "map": {
         "plot_type": "horizontal_map",
         "tweaks": [("checkbox", "rev_map0_0", True),
-                    ("text_input", "title_map0", "ROUNDTRIP")],
+                    ("text_input", "title_map0", "ROUNDTRIP"),
+                    ("selectbox", "title_loc_map0", "left")],
         "checks": [(("layers", 0, "style", "reverse_cmap"), True),
-                    (("title",), "ROUNDTRIP")],
+                    (("title",), "ROUNDTRIP"),
+                    (("title_loc",), "left")],
     },
     "vsec": {
         "plot_type": "section_2d",

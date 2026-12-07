@@ -32,7 +32,7 @@
 #mode = "remote"
 
 # Language of the user interface when the app starts: "ja" (default), "en",
-# "zh_CN" or "ko". Users can still switch the language in the sidebar, and a
+# "zh_CN", "ko" or "es". Users can still switch the language in the sidebar, and a
 # language saved in the startup preset takes precedence over this setting.
 # Environment variable: CC_LANG.
 #lang = "en"

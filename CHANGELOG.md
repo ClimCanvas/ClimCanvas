@@ -7,7 +7,35 @@ and of the generated scripts. Releases before 1.0 were internal development
 versions and are not listed, and changes to the project website (home page,
 manual, FAQ, gallery) are not listed either.
 
-## Unreleased
+## 1.07 — 2026-12-07
+
+### Added
+
+- Spanish user interface. "Español" is now a choice in the "言語 / Language" selector at the top of
+  the sidebar, and `lang = "es"` in `config.toml` or `CC_LANG=es` starts the app in Spanish. The
+  About menu links to the Spanish version of the website.
+- Command line `python -m climcanvas` for use without the Streamlit interface: `inspect` prints the
+  dimensions, coordinate roles and variables of a netCDF file; `schema` writes the JSON Schema of the
+  figure description (`figure_config`); `validate` checks a figure description against the schema
+  and the data (unknown keys, wrong types and choices, missing variables, times that are not in
+  the file); `render` draws it with the app's renderer; `script` writes the standalone reproduction
+  script. Figure descriptions can be passed as a *handoff envelope* (`climcanvas-handoff/1`) that
+  carries the paths of the netCDF files, so that scripts and AI agents can prepare a figure for
+  the app. The schemas are in `schema/`, one annotated example per plot type in `examples/`.
+- Handoff envelopes can be opened in the app. "Restore session" (both the list of saved files
+  and the upload) accepts a `*.handoff.json` file and sets the sidebar controls from its
+  `figure_config`, so that a figure prepared by a script or an AI agent can be adjusted by hand.
+  All plot types are covered (horizontal maps, vertical/time sections, 1-D plots, 1-D
+  aggregations, scatter and bubble plots, 2-D aggregations and categorical heatmaps, any number
+  of panels) with every layer kind the sidebar offers; items that have no control in the
+  sidebar are reported and opened with their defaults, together with the notes written by the
+  creator of the file.
+- Contour layers accept a single level. "Levels (comma-separated)" of a contour layer now takes
+  one value, so a single isoline (the zero line, one isotherm) can be drawn without a dummy
+  second level. With colormap line colors no colorbar is drawn when there is only one level.
+- Title position. "Text & markers" → "Title" has a new "Title position" (left / center / right;
+  default center, as before), reproduced in the generated script. When the time label is shown
+  at the same position it replaces the title, and the sidebar warns about it.
 
 ## 1.06 — 2026-12-03
 

@@ -269,6 +269,34 @@ def test_contour_levels_new_schema_and_colorbar():
     assert len(fig.axes) == 2
 
 
+def test_contour_single_level_and_no_colorbar():
+    """レベルの直接指定が 1 本だけの等値線 (2026-12-07): その 1 本だけが引かれ、ラベル・強調も
+    効く。カラーマップの線色 + カラーバー on でも 1 本ではカラーバーを付けない — matplotlib の
+    colorbar は ContourSet の境界 2 個以上が前提で 1 本では IndexError (render.contour_has_colorbar)。"""
+    _use(_map_ds())
+    panel = mc_config.default_panel()
+    c1 = mc_config.default_contour_layer("ds0", "f")
+    c1["style"].update({"levels": [160.0], "color": "#d00000",
+                        "emphasis": {"levels": [160.0], "linewidth": 3.0, "color": None}})
+    c2 = mc_config.default_contour_layer("ds0", "f")
+    c2["style"].update({"levels": [240.0], "use_cmap": True, "extend": "both"})
+    c2["style"]["colorbar"]["show"] = True
+    panel["layers"] = [c1, c2]
+    fig = _render(panel)
+    cs = _contour_sets(fig.axes[0])
+    assert [list(c.levels) for c in cs] == [[160.0], [240.0]]
+    assert len(fig.axes) == 1                                  # カラーバー (2 つ目の axes) は付かない
+    assert float(np.asarray(cs[0].get_linewidths())[0]) == 3.0  # 強調は 1 本にも効く
+    labels = [t.get_text() for t in fig.axes[0].texts]
+    assert "160" in labels and "240" in labels
+    assert mc_render.contour_has_colorbar(c2["style"]) is False
+    c2["style"]["levels"] = [200.0, 240.0]
+    assert mc_render.contour_has_colorbar(c2["style"]) is True
+    c2["style"]["levels"] = 5                                  # レベル数の指定は常に 2 本以上
+    assert mc_render.contour_has_colorbar(c2["style"]) is True
+    assert mc_render.contour_has_colorbar({"use_cmap": False, "colorbar": {}, "levels": [1.0]}) is False
+
+
 def test_contour_levels_legacy_interval_schema():
     _use(_map_ds())
     panel = mc_config.default_panel()
@@ -1446,6 +1474,29 @@ def test_titles_labels_legend_texts_and_marker():
                   and float(np.asarray(ln.get_xdata())[0]) == 700.0
                   and float(np.asarray(ln.get_ydata())[0]) == 5.0]
     assert marker_pts, "マーカー注釈 (700, 5) が見つからない"
+
+
+def test_title_loc_left_right_and_default_center():
+    """panel.title_loc (2026-12-07): left / right は set_title(loc=) に対応し、center と未指定
+    (旧 config) は従来どおり中央。他の位置のタイトルは空のまま。"""
+    ds = _bars_ds()
+    _use(ds)
+    for loc, expect in (("left", "left"), ("right", "right"), ("center", "center"), (None, "center")):
+        line = mc_config.default_line_layer("ds0", "p")
+        panel = _line_panel_for([line])
+        panel["title"] = "TITLE"
+        if loc is None:
+            panel.pop("title_loc")
+        else:
+            panel["title_loc"] = loc
+        fig = _render(panel)
+        ax = fig.axes[0]
+        assert ax.get_title(loc=expect) == "TITLE", (loc, expect)
+        assert all(ax.get_title(loc=o) == "" for o in ("left", "center", "right") if o != expect)
+    # render / scriptgen 共用の kwargs: center と None は loc を渡さない (旧スクリプトを変えない)
+    assert mc_render.title_kwargs({"title_loc": "left", "title_fontsize": 14}) == {"loc": "left", "fontsize": 14}
+    assert mc_render.title_kwargs({"title_loc": "center", "title_fontsize": None}) == {}
+    assert mc_render.title_kwargs({}) == {}
 
 
 def test_time_label_fontsize_default_and_explicit():

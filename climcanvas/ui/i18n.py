@@ -30,7 +30,7 @@ import streamlit as st
 DEFAULT_LANG = "ja"
 # 言語選択肢 (中立キー → その言語自身での表示名)。表示名自体は翻訳しない
 LANG_LABELS = {"ja": "日本語", "en": "English",
-               "zh_CN": "简体中文", "ko": "한국어"}
+               "zh_CN": "简体中文", "ko": "한국어", "es": "Español"}
 _LOCALES_DIR = Path(__file__).parent / "locales"
 
 

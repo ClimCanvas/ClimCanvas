@@ -1,0 +1,184 @@
+{
+  "format": "climcanvas-handoff/1",
+  "created": "2026-12-07",
+  "generator": {
+    "name": "scripts/make_examples.py"
+  },
+  "climcanvas_version": "1.07",
+  "datasets": [
+    {
+      "id": "ds0",
+      "path": "../data/sample/sample_matrix.nc"
+    }
+  ],
+  "figure_config": {
+    "figure": {
+      "figsize": [
+        6.0,
+        5.0
+      ],
+      "dpi": 100,
+      "font_family": null,
+      "layout": {
+        "nrows": 1,
+        "ncols": 1,
+        "mosaic": null,
+        "width_ratios": null,
+        "height_ratios": null,
+        "hspace": null,
+        "wspace": null,
+        "left": null,
+        "right": null,
+        "bottom": null,
+        "top": null
+      },
+      "shared_colorbar": {
+        "show": false,
+        "label": null,
+        "location": "right",
+        "shrink": 1.0,
+        "aspect": 30.0,
+        "pad": null,
+        "label_fontsize": null,
+        "tick_fontsize": null,
+        "outline_width": null,
+        "tick_width": null,
+        "label_pad": null,
+        "tick_pad": null,
+        "flip_ticks": false,
+        "label_opposite": false
+      }
+    },
+    "panels": [
+      {
+        "panel_id": "a",
+        "plot_type": "heatmap",
+        "title": "Matrix A",
+        "title_fontsize": null,
+        "title_loc": "center",
+        "time_label": {
+          "show": false,
+          "text": null,
+          "loc": "left",
+          "format": null,
+          "fontsize": null
+        },
+        "texts": [],
+        "markers": [],
+        "label": {
+          "show": false,
+          "text": "(a)",
+          "x": 0.0,
+          "y": 1.02,
+          "fontsize": 12,
+          "weight": "bold",
+          "color": "#000000",
+          "ha": "left",
+          "va": "bottom"
+        },
+        "box_aspect": null,
+        "dataset_id": "ds0",
+        "variable": "A",
+        "x_dim": "x",
+        "y_dim": "y",
+        "xtick_rotation": 0.0,
+        "ytick_rotation": 0.0,
+        "selection": {},
+        "style": {
+          "cmap": "coolwarm",
+          "reverse_cmap": false,
+          "vmin": null,
+          "vmax": null,
+          "levels": 11,
+          "extend": "both",
+          "zero_white": false,
+          "value_scale": 1.0,
+          "value_offset": 0.0,
+          "maskout": {
+            "below": null,
+            "above": null
+          },
+          "aspect": "auto",
+          "origin": "upper",
+          "annotate": {
+            "show": true,
+            "fmt": "%.1f",
+            "fontsize": 7,
+            "color": "#000000"
+          },
+          "colorbar": {
+            "show": true,
+            "label": "A",
+            "location": "right",
+            "shrink": 1.0,
+            "aspect": 20.0,
+            "pad": null,
+            "label_fontsize": null,
+            "tick_fontsize": null,
+            "outline_width": null,
+            "tick_width": null,
+            "label_pad": null,
+            "tick_pad": null,
+            "flip_ticks": false,
+            "label_opposite": false
+          }
+        },
+        "axis": {
+          "x_label": null,
+          "y_label": null,
+          "x_lim": null,
+          "y_lim": null,
+          "log_x": false,
+          "log_y": false,
+          "invert_x": false,
+          "invert_y": false,
+          "swap_y_sides": false,
+          "label_fontsize": null,
+          "label_color": null,
+          "label_weight": "normal",
+          "label_italic": false,
+          "label_pad": null,
+          "x_label_rotation": null,
+          "y_label_rotation": null,
+          "tick_fontsize": null,
+          "show_x_ticklabels": true,
+          "show_y_ticklabels": true,
+          "x_tick_rotation": 0.0,
+          "y_tick_rotation": 0.0,
+          "x_tick_interval": null,
+          "y_tick_interval": null,
+          "x_tick_positions": null,
+          "y_tick_positions": null,
+          "x_tick_labels": null,
+          "y_tick_labels": null,
+          "show_x_minor_ticks": false,
+          "show_y_minor_ticks": false,
+          "tick_width": null,
+          "grid": {
+            "show_x": false,
+            "show_y": false,
+            "color": "gray",
+            "width": 0.5,
+            "linestyle": ":"
+          }
+        },
+        "frame": {
+          "show_top": true,
+          "show_bottom": true,
+          "show_left": true,
+          "show_right": true,
+          "width": null,
+          "color": null
+        },
+        "background": {
+          "color": null,
+          "spans": [],
+          "reflines": []
+        }
+      }
+    ]
+  },
+  "notes": [
+    "Categorical heatmap: the panel itself names the dataset and variable (no layers)."
+  ]
+}

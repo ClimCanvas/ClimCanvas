@@ -44,7 +44,8 @@ from climcanvas.core import notes as mc_notes
 from climcanvas.core import render as mc_render
 from climcanvas.core import scriptgen as mc_scriptgen
 from climcanvas.ui.constants import (GL_LINESTYLE_LABELS, KIND_LABELS,
-                                     NE_RESOLUTION_LABELS, PROJECTION_LABELS)
+                                     NE_RESOLUTION_LABELS, PROJECTION_LABELS,
+                                     TITLE_LOC_LABELS)
 from climcanvas.ui.data_access import (DEMO_MAX_ANIM_DPI, DEMO_MAX_ANIM_FRAMES,
                                        DEMO_MAX_DPI, _add_dataset_to_state,
                                        _browse_file_callback, _is_path_allowed,
@@ -62,7 +63,9 @@ from climcanvas.ui.panel_ui import (axis_basic_ui, axis_labels_ui,
                                     line_axis_settings_ui, markers_ui,
                                     panel_selector_cells, selection_widgets,
                                     texts_ui)
+from climcanvas.core.schema import is_handoff
 from climcanvas.ui.about import display_version, install_url, set_about_menu, site_url
+from climcanvas.ui.hydrate import HYDRATE_NOTE_LABELS, HydrateError, hydrate_into_session
 from climcanvas.ui.i18n import LANG_LABELS, current_lang, t, tr_labels
 from climcanvas.ui.notes_ui import format_notes
 from climcanvas.ui.state_io import (STARTUP_PRESET_PATH, _PRESET_ONLY_KEYS,
@@ -464,6 +467,19 @@ with st.sidebar:
                     st.caption(t("選択中: {name}", name=md_plain(_restore_slot)))
                     if st.button(t("復元"), key="_session_restore_btn"):
                         try:
+                            _restore_path = _session_path(_restore_dir, _restore_slot)
+                            _restore_obj = _json_mod.loads(
+                                _restore_path.read_text(encoding="utf-8"))
+                            if is_handoff(_restore_obj):
+                                # 受け渡しファイル (封筒: データのパス + figure_config)。
+                                # セッションではなく figure_config なので画面のつまみに写す
+                                # (climcanvas/ui/hydrate.py、docs/agent_handoff_plan.md Step 3)。
+                                # 保存側のスロット自動選択はしない (封筒を上書きさせない)
+                                n = hydrate_into_session(
+                                    _restore_obj, base_dir=str(_restore_path.parent),
+                                    name=_restore_slot, allowed_dirs=_load_allowed_dirs())
+                                st.success(t("受け渡しファイルを開きました ({n} 項目)", n=n))
+                                st.rerun()
                             n = _load_session_from_disk(_restore_dir, _restore_slot)
                             st.session_state["_session_provenance"] = {
                                 "kind": "slot", "name": _restore_slot}
@@ -473,6 +489,8 @@ with st.sidebar:
                                 "dir": _restore_dir, "name": _restore_slot}
                             st.success(t("復元しました ({n} 項目)", n=n))
                             st.rerun()
+                        except HydrateError as e:
+                            st.error(t("受け渡しファイルを開けませんでした: {e}", e=e))
                         except Exception as e:
                             st.error(t("復元失敗: {e}", e=e))
                 else:
@@ -506,7 +524,21 @@ with st.sidebar:
                 if st.session_state.get("_cfg_applied_id") != fid:
                     try:
                         loaded = _json_mod.loads(cfg_up.getvalue())
-                        if "datasets" not in loaded:
+                        if is_handoff(loaded):
+                            # 受け渡しファイル (封筒)。データのパスは絶対パスであること
+                            # (アップロードでは封筒の置き場所が分からない)
+                            try:
+                                applied = hydrate_into_session(
+                                    loaded, base_dir=None, name=cfg_up.name,
+                                    allowed_dirs=_load_allowed_dirs())
+                            except HydrateError as e:
+                                st.error(t("受け渡しファイルを開けませんでした: {e}", e=e))
+                            else:
+                                st.session_state["_cfg_applied_id"] = fid
+                                st.session_state["_cfg_applied_name"] = cfg_up.name
+                                st.session_state["_cfg_loaded_msg"] = applied
+                                st.rerun()
+                        elif "datasets" not in loaded:
                             # セッション以外の JSON (個人プリセット等) は受け付けない。
                             # _serialize_session の出力は datasets キーを必ず含むことを利用
                             # (適用済み扱いにしないので、ファイルを外すまでエラーが出続ける)
@@ -617,10 +649,34 @@ if _prov:
                         if _remote else
                         t("PC 内のセッション『{name}』を編集中", name=_prov["name"]))
         st.markdown(":blue-background[🗄️ " + _slot_banner + "]")
+    elif _prov["kind"] == "handoff":
+        st.markdown(":green-background[🤝 "
+                    + t("受け渡しファイル『{name}』から開いた図を編集中",
+                        name=_prov["name"]) + "]")
     else:
         st.markdown(":orange-background[📄 "
                     + t("ファイル『{name}』から読み込んだ内容を編集中",
                         name=_prov["name"]) + "]")
+# 受け渡しファイルを開いたときの報告 (画面に写せなかった項目・画面の都合で変わる項目・作成側の注記)。
+# 閉じるまで表示し続ける ("_" 始まりなのでセッションには保存されない)
+_handoff_report = st.session_state.get("_handoff_report")
+if _handoff_report:
+    with st.expander(t("受け渡しファイルを開いたときの注意"), expanded=True):
+        if _handoff_report["unmapped"]:
+            st.warning(t("画面に写せなかった項目 (既定値で開きました): {items}",
+                         items=", ".join(f"`{p}`" for p in _handoff_report["unmapped"])))
+        for _code, _params in _handoff_report["notes"]:
+            st.info(t(HYDRATE_NOTE_LABELS[_code], **_params))
+        if _handoff_report["agent_notes"]:
+            st.markdown(t("作成側の注記 (受け渡しファイルに書かれたまま):"))
+            for _note in _handoff_report["agent_notes"]:
+                st.markdown("- " + md_plain(_note))
+        if not (_handoff_report["unmapped"] or _handoff_report["notes"]
+                or _handoff_report["agent_notes"]):
+            st.caption(t("すべての項目を画面に写しました"))
+        if st.button(t("この表示を閉じる"), key="_handoff_report_close"):
+            st.session_state.pop("_handoff_report", None)
+            st.rerun()
 
 if not st.session_state.get("datasets"):
     st.info(t("サイドバーで netCDF ファイルのパスを指定して「追加」を押してください。"))
@@ -1043,6 +1099,9 @@ _RENDER_ERROR_LABELS = {
     "levels_invalid":
         "色レベルのリスト (style.levels) は昇順・重複なしの2個以上で"
         "指定してください: {levels!r}",
+    "contour_levels_invalid":
+        "等値線のレベルのリスト (style.levels) は昇順・重複なしの1個以上で"
+        "指定してください: {levels!r}",
     "unsupported_projection": "未対応の投影法です: {name}",
     "lon_range_dateline":
         "指定された経度範囲 [{lo:g}, {hi:g}] は日付変更線をまたぎますが、"
@@ -1198,7 +1257,7 @@ def _copy_panel_state(src_pid: int, dst_pid: int,
 # --- 全パネル共通編集 (仕様22.4「共通設定」相当の同期編集モード) ---
 
 # 個別設定として同期しない panel 設定のトップレベルキー (仕様22.4 の個別設定例)
-_COMMON_SKIP_CFG_KEYS = {"panel_id", "title", "title_fontsize", "texts",
+_COMMON_SKIP_CFG_KEYS = {"panel_id", "title", "title_fontsize", "title_loc", "texts",
                          "markers", "label"}
 # 個別設定として同期しない widget key のプレフィックス (上と対応)。
 # indivcfg_{mode_key} は widget ではなく、パネルのモードごとの個別設定の控え
@@ -1206,7 +1265,7 @@ _COMMON_SKIP_CFG_KEYS = {"panel_id", "title", "title_fontsize", "texts",
 _COMMON_SKIP_WIDGET_PREFIXES = ("title_", "txt", "plabel_", "texts_",
                                 "mk", "markers_", "indivcfg_")
 # モードごとに控える個別設定 (panel_id は UI が設定しないので除く)
-_INDIVIDUAL_CFG_KEYS = ("title", "title_fontsize", "texts", "markers", "label")
+_INDIVIDUAL_CFG_KEYS = ("title", "title_fontsize", "title_loc", "texts", "markers", "label")
 
 
 def _remember_individual_cfg(pid: int, cfg: dict | None = None) -> None:
@@ -1233,7 +1292,7 @@ def _individual_cfg(pid: int, mode: str) -> dict:
     saved = st.session_state.get(f"indivcfg_{mode}{pid}")
     if saved:
         return copy.deepcopy(saved)
-    return {"title": None, "title_fontsize": 12, "texts": [], "markers": [],
+    return {"title": None, "title_fontsize": 12, "title_loc": "center", "texts": [], "markers": [],
             "label": mc_config.default_panel_label()}
 # layers_* (構成リスト + next counter) は汎用ミラーではなく
 # _sync_common_layers が同モードのパネルに限って同期する
@@ -3272,6 +3331,13 @@ def _texts_and_labels_ui(mode_key):
                                    key=f"title_{mode_key}")
             title_fontsize = fontsize_input(t("タイトル文字サイズ"), f"title_fs_{mode_key}",
                                              default=12, show_auto_hint=False)
+            # matplotlib set_title の loc。既定 center (= 従来の見た目)。時刻表示 (time_label) も
+            # set_title なので同じ位置にすると時刻表示に置き換わる (_panel_editor_ui が警告)
+            title_loc = st.selectbox(
+                t("タイトルの位置"), list(TITLE_LOC_LABELS), index=1,
+                format_func=tr_labels(TITLE_LOC_LABELS).get, key=f"title_loc_{mode_key}",
+                help=t("プロット領域の上の左 / 中央 / 右。「時刻を表示」と同じ位置にすると"
+                     "時刻表示に置き換わる"))
         # パネルラベル (仕様22.6)
         label_cfg = mc_config.default_panel_label()
         with st.expander(t("パネルラベル"), expanded=False):
@@ -3299,7 +3365,7 @@ def _texts_and_labels_ui(mode_key):
             texts_cfg = texts_ui(mode_key)
         with st.expander(t("記号"), expanded=False):
             markers_cfg = markers_ui(mode_key)
-    return title, title_fontsize, label_cfg, texts_cfg, markers_cfg
+    return title, title_fontsize, title_loc, label_cfg, texts_cfg, markers_cfg
 
 
 _MODE_PANEL_UI = {"map": _map_mode_ui, "vsec": _vsec_mode_ui, "tsec": _tsec_mode_ui,
@@ -3327,7 +3393,7 @@ def _panel_editor_ui(pid: int, datasets, ds, roles, mode_options):
         mode_key = f"{mode}{pid}"
     box_aspect = _plot_size_ui(mode, mode_key)
     panel, selection, time_label_settings = _MODE_PANEL_UI[mode](datasets, ds, roles, mode_key)
-    title, title_fontsize, label_cfg, texts_cfg, markers_cfg = _texts_and_labels_ui(mode_key)
+    title, title_fontsize, title_loc, label_cfg, texts_cfg, markers_cfg = _texts_and_labels_ui(mode_key)
     if time_label_settings["show"] and roles["time"] in selection:
         panel["time_label"] = {
             "show": True,
@@ -3338,6 +3404,11 @@ def _panel_editor_ui(pid: int, datasets, ds, roles, mode_options):
         }
     panel["title"] = title or None
     panel["title_fontsize"] = title_fontsize
+    panel["title_loc"] = title_loc
+    if title and panel["time_label"].get("show") and panel["time_label"].get("loc") == title_loc:
+        # どちらも ax.set_title(loc=) なので、後から描く時刻表示がタイトルを置き換える
+        st.sidebar.warning(t("タイトルと時刻表示が同じ位置です。時刻表示が優先され、"
+                             "タイトルは表示されません"))
     panel["texts"] = texts_cfg
 
     panel["box_aspect"] = box_aspect

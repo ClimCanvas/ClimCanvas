@@ -125,6 +125,10 @@ def _panel_common(plot_type: str) -> dict:
         "plot_type": plot_type,
         "title": None,
         "title_fontsize": None,
+        # タイトルの位置 left / center / right (matplotlib set_title の loc)。center = matplotlib の既定で、
+        # 旧 config (キー無し) も center。時刻表示 (time_label.loc、既定 left) も set_title なので、
+        # 同じ位置にすると後から描く時刻表示がタイトルを置き換える (render.title_kwargs、2026-12-07 追加)
+        "title_loc": "center",
         "time_label": default_time_label(),
         "texts": [],                   # 任意位置の文字列 (default_text_annotation)
         "markers": [],                 # 任意位置の記号 (default_marker_annotation)

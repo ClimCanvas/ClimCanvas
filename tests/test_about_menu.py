@@ -50,9 +50,9 @@ def test_new_issue_url_prefills_version():
 @pytest.mark.parametrize("lang", sorted(i18n.LANG_LABELS))
 def test_site_url_follows_ui_language(lang):
     """サイトは ja → 日本語版 (CITATION.cff と同じトップ)、en / ko / zh_CN → その言語版 (/en/ /ko/ /zh/)、
-    それ以外の未知の言語 → 英語版。"""
+    サイトの無い es とそれ以外の未知の言語 → 英語版。"""
     url = about.site_url(lang)
-    assert url == about.SITE_URL + {"ja": "", "en": "en/", "ko": "ko/", "zh_CN": "zh/"}[lang]
+    assert url == about.SITE_URL + {"ja": "", "en": "en/", "ko": "ko/", "zh_CN": "zh/", "es": "es/"}[lang]
     assert about.SITE_URL_EN.startswith(about.SITE_URL)
     assert about.site_url("xx") == about.SITE_URL_EN
     # リンク文字列は scheme と末尾の / を除いた URL
@@ -78,15 +78,17 @@ def test_about_markdown(lang, monkeypatch):
     assert about.new_issue_url(ver, "feature.yml") in md
     assert "AGPL-3.0-only" in md and "/blob/main/LICENSE" in md
     # サイトは UI 言語に応じた言語版 (リンク文字列も同じ URL を示す)。他の言語版の URL は入らない
+    # (サイトの無い es は英語版を指すので、英語版の URL は「他の言語版」に数えない)
     assert f"[{about.site_label(lang)}]({about.site_url(lang)})" in md
+    own_dir = about.SITE_LANG_DIRS.get(lang, "en/")
     for other, d in about.SITE_LANG_DIRS.items():
-        if other != lang and d:
+        if other != lang and d and d != own_dir:
             assert about.SITE_URL + d not in md, (lang, other)
     # Markdown のリンクが 5 本とも崩れていない
     assert len(re.findall(r"\[[^\]]+\]\(https://[^)\s]+\)", md)) == 5
     if lang != "ja":
         assert not _KANA.search(md), md
-    if lang in ("en", "ko"):
+    if lang in ("en", "ko", "es"):
         assert not _HAN.search(md), md
 
 

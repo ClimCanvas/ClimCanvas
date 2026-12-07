@@ -50,7 +50,7 @@ commit per release, so the tip of `main` is always the newest version (the
 necessarily the newest). To use a specific version, clone its tag:
 
 ```bash
-git clone --branch v1.06 https://github.com/ClimCanvas/ClimCanvas.git
+git clone --branch v1.07 https://github.com/ClimCanvas/ClimCanvas.git
 ```
 
 To update an existing clone, run `git pull` in it; your settings and sessions
@@ -111,6 +111,32 @@ To run the tests:
 ```bash
 python -m pytest -q
 ```
+
+### Command line
+
+Figures are described by a JSON `figure_config` (the same structure the app
+builds from the sidebar). `python -m climcanvas` works on such files without
+the Streamlit interface, so that scripts and AI agents can prepare a figure
+that is then opened and adjusted in the app:
+
+```bash
+python -m climcanvas inspect  data/sample/sample_atmos.nc      # dimensions, coordinate roles, variables
+python -m climcanvas schema   -o figure_config.schema.json     # JSON Schema of figure_config
+python -m climcanvas validate examples/map_fill_contour.json   # schema + data checks
+python -m climcanvas render   examples/map_fill_contour.json -o fig.png
+python -m climcanvas script   examples/map_fill_contour.json -o fig.py
+```
+
+`examples/` holds one annotated example per plot type, written as a
+*handoff envelope* (`climcanvas-handoff/1`: the `figure_config` together with
+the netCDF files it refers to). `schema/` holds the generated JSON Schemas.
+See `examples/README.md`.
+
+An envelope saved as `NAME.handoff.json` in one of the session directories can
+be opened from the sidebar ("Restore session"; the upload accepts it too): the
+app sets its controls from the `figure_config` and the figure can then be
+adjusted by hand. All plot types and layer kinds of the sidebar are covered;
+items without a control in the sidebar are reported and opened with defaults.
 
 ## Notes
 

@@ -61,6 +61,8 @@ from .render import (
     legend_kwargs,
     line_label_kwargs,
     time_label_kwargs,
+    title_kwargs,
+    contour_has_colorbar,
     format_time_label,
     marker_annotation_kwargs,
     require_increasing_levels,
@@ -1499,7 +1501,8 @@ class _ScriptBuilder:
             self._data_lines(mask, panel, layer, cfg[0], datasets, cyclic=True)
         return mask
 
-    def _fill_levels_expr(self, style: dict) -> str:
+    def _fill_levels_expr(self, style: dict, min_count: int = 2) -> str:
+        """render.fill_levels と1対1対応 (min_count は直接指定の最少個数。contour は 1)。"""
         vmin, vmax = style.get("vmin"), style.get("vmax")
         n = style.get("levels", 21)
         if isinstance(n, int):
@@ -1507,7 +1510,7 @@ class _ScriptBuilder:
                 self.needs_numpy = True
                 return f"np.linspace({vmin!r}, {vmax!r}, {n!r})"
             return repr(n)
-        return repr(require_increasing_levels(n))
+        return repr(require_increasing_levels(n, min_count))
 
     def _pcolormesh_levels_expr(self, style: dict, da_var: str,
                                 contourf_trim=False) -> str:
@@ -1587,11 +1590,9 @@ class _ScriptBuilder:
 
     def _title_lines(self, panel: dict):
         if panel.get("title"):
-            if panel.get("title_fontsize"):
-                self.body.append(f"ax.set_title({panel['title']!r}, "
-                                 f"fontsize={panel['title_fontsize']!r})")
-            else:
-                self.body.append(f"ax.set_title({panel['title']!r})")
+            # 位置・文字サイズは render.title_kwargs と共通 (ルール 4)
+            kw = _fmt_kwargs_inline(title_kwargs(panel))
+            self.body.append(f"ax.set_title({panel['title']!r}" + (f", {kw})" if kw else ")"))
         tl = panel.get("time_label", {})
         if tl.get("show") and tl.get("text"):
             # 位置・文字サイズは render.time_label_kwargs と共通 (ルール 4)
@@ -1949,8 +1950,8 @@ class _ScriptBuilder:
         style = layer["style"]
         self._transform_and_mask_lines(da, panel, layer, datasets, section=False)
         self._contour_call_lines(cs, da, roles["lon"], roles["lat"], style, ["    transform=ccrs.PlateCarree(),"])
-        # colorbar キーは新スキーマのみが持つ (render._draw_contour と1対1対応)
-        if style.get("use_cmap") and "colorbar" in style:
+        # colorbar キーは新スキーマのみが持つ・レベル 1 本なら付けない (render._draw_contour と1対1対応)
+        if contour_has_colorbar(style):
             self._register_map_cbar(self._colorbar_lines(cs, style.get("colorbar", {})),
                                     style.get("colorbar", {}))
         self.body.append("")
@@ -1966,7 +1967,7 @@ class _ScriptBuilder:
             self.needs_numpy = True
             return f"np.arange({vmin!r}, {vmax + 0.5 * interval!r}, {interval!r})"
         if style.get("levels") is not None:
-            return self._fill_levels_expr(style)
+            return self._fill_levels_expr(style, min_count=1)   # 等値線は 1 本だけでも引ける
         return None
 
     def vector_layer(self, panel: dict, layer: dict, datasets: dict):
@@ -4175,8 +4176,8 @@ class _ScriptBuilder:
         self._contour_call_lines(
             cs, da, panel["x_dim"], panel["y_dim"], style, [],
             label_zorder=(TERRAIN_ZORDER - 0.1 if terrain_enabled(panel) else None))
-        # colorbar キーは新スキーマのみが持つ (render._draw_contour_section と1対1対応)
-        if style.get("use_cmap") and "colorbar" in style:
+        # colorbar キーは新スキーマのみが持つ・レベル 1 本なら付けない (render._draw_contour_section と1対1対応)
+        if contour_has_colorbar(style):
             self._colorbar_lines(cs, style.get("colorbar", {}))
         self.body.append("")
 
