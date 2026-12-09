@@ -267,7 +267,8 @@
               "emphasis": {
                 "levels": null,
                 "linewidth": null,
-                "color": null
+                "color": null,
+                "label_mode": "inherit"
               },
               "labels": {
                 "show": true,

@@ -106,6 +106,7 @@ ENUMS: dict[str, list[str]] = {
     "linestyle": ["solid", "dashed", "dotted", "dashdot", "-", "--", ":", "-."],
     "gridlines.linestyle": [":", "-", "--"],
     "hatch.pattern": ["/", "\\", "-", "|", "+", "x", "o", "."],
+    "emphasis.label_mode": ["inherit", "on", "off"],   # 等値線の対象レベルのラベル
 }
 
 _NUMBER = {"type": ["number", "null"]}
@@ -174,6 +175,7 @@ _OVERRIDES: dict[str, dict] = {
     "layer.style.pattern": _enum("hatch.pattern"),
     "layer.style.linestyle": _enum("linestyle"),
     "layer.style.negative_linestyle": _enum("linestyle"),
+    "layer.style.emphasis.label_mode": _enum("emphasis.label_mode"),
 }
 
 

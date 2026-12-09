@@ -293,7 +293,32 @@ def test_sample_bilinear_wraps_on_a_global_grid():
 # --- 再現スクリプトへの埋め込み (np / xr と引数だけで動くこと) ---
 
 _EMBEDDED = ["great_circle_points", "grid_fractional_indices",
-             "grid_fractional_indices_1d", "sample_bilinear"]
+             "grid_fractional_indices_1d", "sample_bilinear", "pcolormesh_edges"]
+
+
+def test_pcolormesh_edges_values():
+    """pcolormesh の格子の縁: 線形軸は matplotlib の nearest と同じ中点 + 半歩の外挿、
+    対数軸は幾何平均 + 同じ比の外挿 (降順の気圧でも正のまま)。1 点は幅 0 の格子。"""
+    x = np.array([100.0, 110.0, 130.0])
+    lev = np.array([1000.0, 100.0, 10.0, 1.0, 0.1, 0.01])
+    xe, ye = mc_render.pcolormesh_edges(x, lev, log_y=True)
+    np.testing.assert_allclose(xe, [95.0, 105.0, 120.0, 140.0])
+    r = np.sqrt(10.0)
+    np.testing.assert_allclose(ye, [1000.0 * r, 1000.0 / r, 100.0 / r, 10.0 / r, 1.0 / r,
+                                    0.1 / r, 0.01 / r])
+    assert np.all(ye > 0)
+    # 線形のままだと端が負になる (対数軸で使えない理由)
+    _, ye_lin = mc_render.pcolormesh_edges(x, lev)
+    assert ye_lin[-1] < 0
+    # datetime64 の時間軸 (線形) も中点で割れる
+    t = np.array(["2024-01-01", "2024-01-02", "2024-01-04"], dtype="datetime64[ns]")
+    te, _ = mc_render.pcolormesh_edges(t, lev)
+    assert list(te.astype("datetime64[h]").astype(str)) == [
+        "2023-12-31T12", "2024-01-01T12", "2024-01-03T00", "2024-01-05T00"]
+    # 1 点は幅 0 (matplotlib と同じ)
+    xe1, ye1 = mc_render.pcolormesh_edges([5.0], [500.0], log_y=True)
+    np.testing.assert_array_equal(xe1, [5.0, 5.0])
+    np.testing.assert_array_equal(ye1, [500.0, 500.0])
 
 
 @pytest.mark.parametrize("name", _EMBEDDED)
@@ -310,6 +335,10 @@ def test_embedded_functions_are_self_contained(name):
         args = (lon2d, lat2d, lon, lat)
     elif name == "grid_fractional_indices_1d":
         args = (_GLOBAL_LON, _GLOBAL_LAT, [10.0, 359.0], [45.0, 0.0])
+    elif name == "pcolormesh_edges":
+        # 時間軸 (datetime64、線形) × 気圧軸 (対数)
+        args = (np.array(["2024-01-01", "2024-01-02", "2024-01-04"], dtype="datetime64[ns]"),
+                np.array([1000.0, 100.0, 10.0]), False, True)
     else:
         args = (_bilinear_field(), "y", "x", np.array([1.5, 3.2]), np.array([2.5, 0.1]),
                 "path")

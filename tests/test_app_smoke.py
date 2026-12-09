@@ -407,6 +407,42 @@ def test_common_edit_mode_propagates_changes(sample_path):
     assert at.session_state["nlev_map1_0"] == 11
 
 
+def test_common_edit_propagates_list_length_change(sample_path):
+    """全パネル共通モードで、長さの変わるリスト値 (目盛位置の直接指定から 1 つ消す等) も
+    他パネルの panel_cfg に伝播する。
+
+    回帰テスト (2026-12-09): _cfg_diff_paths が長さの違うリストをすべて構造変更として
+    スキップしていたため、widget 状態は写っても panel_cfg が古いままで、図は代表パネル
+    にしか反映されなかった (QBO の 5 段で y 軸の目盛 7 hPa を消したときに発覚)。
+    """
+    at = _load_app(sample_path)
+    at.selectbox(key="plot_mode_0").set_value("vsec")
+    at.run()
+    at.number_input(key="grid_ncols").set_value(2)
+    at.run()
+    _button(at, "dup_panel_0").set_value(True)
+    at.run()
+    _button(at, "_panel_sel_0").set_value(True)
+    at.run()
+    _button(at, "_panel_sel_all").set_value(True)
+    at.run()
+    assert at.session_state["panel_edit_all"] is True
+
+    at.radio(key="ytmode_vsec0").set_value("positions")
+    at.run()
+    at.text_input(key="ytick_pos_vsec0").set_value("1000, 500, 300")
+    at.run()
+    assert not at.exception
+    assert at.session_state["panel_cfg_1"]["axis"]["y_tick_positions"] == [1000.0, 500.0, 300.0]
+    # 1 つ消す (リストの長さが変わる) → 他パネルの panel_cfg にも反映される
+    at.text_input(key="ytick_pos_vsec0").set_value("1000, 300")
+    at.run()
+    assert not at.exception
+    assert at.session_state["ytick_pos_vsec1"] == "1000, 300"
+    assert at.session_state["panel_cfg_1"]["axis"]["y_tick_positions"] == [1000.0, 300.0]
+    assert at.session_state["panel_cfg_0"]["axis"]["y_tick_positions"] == [1000.0, 300.0]
+
+
 def test_common_edit_mode_change_keeps_individual_settings(sample_path):
     """全パネル共通モードで描画モードを変えても、タイトル・パネルラベル等は
     代表パネルのもので上書きされない (モードごとに各パネル自身の設定)。

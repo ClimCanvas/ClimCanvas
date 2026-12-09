@@ -10,7 +10,7 @@ import streamlit as st
 from climcanvas.core import config as mc_config
 from climcanvas.core import dataset as mc_dataset
 from climcanvas.core import render as mc_render
-from climcanvas.ui.constants import (HATCH_PATTERNS, LINESTYLE_LABELS,
+from climcanvas.ui.constants import (EMPHASIS_LABEL_MODE_LABELS, HATCH_PATTERNS, LINESTYLE_LABELS,
                                      LINE_LAYER_LINESTYLE_LABELS,
                                      PRESSURE_UNITS)
 from climcanvas.ui.i18n import t, tr_labels
@@ -768,7 +768,7 @@ def contour_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
             help=t("printf 系フォーマット書式と同じ。例: %g (自動), %.0f (整数), "
                  "%.2f (小数2桁), %g hPa (単位付き)"))
     with st.expander(t("指定レベルの強調・非表示"), expanded=False):
-        emp = {"levels": None, "linewidth": None, "color": None}
+        emp = {"levels": None, "linewidth": None, "color": None, "label_mode": "inherit"}
         if st.checkbox(t("特定のレベルを太く/色付け/非表示にする"), value=False,
                        key=f"cont_emp_on_{lid}",
                        help=t("0 線や基準線だけ目立たせる、または特定レベルを消す用途。"
@@ -786,6 +786,20 @@ def contour_layer_ui(datasets, variables_by_ds, keep_dims, lid, roles=None,
                 emp["color"] = color_selector(
                     t("強調線の色"), "#d00000", key=f"cont_emp_col_{lid}",
                     meta_store=emp, meta_key="color")
+            emp["label_mode"] = st.selectbox(
+                t("対象レベルの等値線ラベル"), list(EMPHASIS_LABEL_MODE_LABELS),
+                format_func=tr_labels(EMPHASIS_LABEL_MODE_LABELS).get,
+                key=f"cont_emp_lab_{lid}",
+                help=t("「等値線ラベルを表示」とは独立に、対象レベルにラベルを付ける/付けないを"
+                     "決める。太さ 0 (非表示) にしたレベルにはどの設定でも付かない"))
+            if emp["label_mode"] == "on" and not labels["show"]:
+                # 等値線ラベルが off だと「ラベル」側に文字サイズ・書式の入力が無いのでここに出す
+                labels["fontsize"] = int(st.number_input(t("ラベル文字サイズ"), 4, 24, 8,
+                                                         key=f"cont_emp_labfs_{lid}"))
+                labels["fmt"] = st.text_input(
+                    t("ラベル書式"), value="%g", key=f"cont_emp_fmt_{lid}",
+                    help=t("printf 系フォーマット書式と同じ。例: %g (自動), %.0f (整数), "
+                         "%.2f (小数2桁), %g hPa (単位付き)"))
         s["emphasis"] = emp
     if s["use_cmap"]:
         units = ds[var].attrs.get("units", "")

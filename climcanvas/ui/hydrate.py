@@ -16,7 +16,8 @@ figure_config の各項目を対応する widget key に写す。render.py / scr
 `hist2d` / `hexbin` (集計 2 次元)。図全体 (サイズ・フォント・配置・余白・共通カラーバー)、パネル (タイトル・パネルラベル・時刻ラベル・文字列・記号)、
 水平面図 (投影・範囲・地図の装飾・経緯線・ティック・box・断面の経路の重ね)、
 断面 (向き = 鉛直断面 vsec: 経度–高度 / 緯度–高度 / 経路 (大円、2 次元座標格子では等緯度線・等経度線・格子の行/列も)、
-時間断面 tsec: 時刻–鉛直 / 緯度–時刻 / 経度–時刻。軸の範囲・軸・ラベル・目盛・目盛線・図枠・背景の塗り範囲と直線・
+時間断面 tsec: 時刻–鉛直 / 緯度–時刻 / 経度–時刻。軸の範囲 (時刻と、鉛直・緯度・経度)・時間軸の両端の手動指定 (ISO 文字列の
+x_lim / y_lim)・軸・ラベル・目盛・目盛線・図枠・背景の塗り範囲と直線・
 地形マスク・プロットサイズ)、1 次元プロット (プロット軸・範囲 (数値は入力値そのまま、時刻は時刻の選択肢、経度の周期的
 展開)・時刻の固定・軸 (対数・反転・左右・余白なし・範囲の手動指定・時間軸の書式)・ラベル・第 2 軸 (右)・目盛・目盛線・
 凡例・図枠 (4 辺・太さ・色)・背景・棒グラフの配置・プロットサイズ)、レイヤー (変数・固定する次元・範囲平均 (断面・1 次元)・
@@ -77,7 +78,8 @@ from climcanvas.core import dataset as mc_dataset
 from climcanvas.core import render as mc_render
 from climcanvas.core import schema as S
 from climcanvas.ui.constants import (CMAP_GROUPS, COLOR_GROUPS, CUSTOM_COLOR_LABEL,
-                                     DEFAULT_CMAP_GROUP, GL_LINESTYLE_LABELS, HATCH_PATTERNS,
+                                     DEFAULT_CMAP_GROUP, EMPHASIS_LABEL_MODE_LABELS,
+                                     GL_LINESTYLE_LABELS, HATCH_PATTERNS,
                                      LINE_LAYER_LINESTYLE_LABELS, LINESTYLE_LABELS,
                                      NE_RESOLUTION_LABELS)
 from climcanvas.ui.i18n import t
@@ -85,7 +87,7 @@ from climcanvas.ui.layer_ui import (_BUNDLE_DRAW_LABELS, _BUNDLE_STAT_LABELS, _H
                                     _LINE_MARKER_LABELS, _NONE_OPTION, _SCATTER_MARKER_LABELS,
                                     _SIDE_LABELS, _STACKPLOT_BASELINE_LABELS, _TRACK_CYCLE_LABELS,
                                     _dataset_roles, _default_dim_index, _layer_keep_dims)
-from climcanvas.ui.widgets import (available_font_families, dim_choices,
+from climcanvas.ui.widgets import (available_font_families, dim_choices, parse_time_text,
                                    time_labels_and_values, union_coord_values)
 
 # 対応する plot_type → UI のモード略号の候補 (mode_key = 略号 + パネル ID)。
@@ -1184,6 +1186,20 @@ class _Mapper:
             self.put(f"tsec_range_{mk}", (labels[i0], labels[i1]))
             if (i0, i1) != (0, len(labels) - 1):
                 exp[tdim] = [vals[i0], vals[i1]]
+            # 時刻以外の軸 (鉛直・緯度・経度) の範囲 (_tsec_mode_ui の種類ごとの select_slider)
+            other = y_dim if orient == "time_height" else x_dim
+            okey = {"time_height": "tsec_levrange", "time_lat": "tsec_latrange",
+                    "time_lon": "tsec_lonrange"}[orient]
+            ov = [float(v) for v in ds0[other].values]
+            if len(ov) >= 2:
+                if other in ranges:
+                    self.consumed.add(f"{R}.{other}")
+                    lo, hi = self._snap_range(ov, *ranges.pop(other), path=f"{R}.{other}")
+                else:
+                    lo, hi = ov[0], ov[-1]
+                self.put(f"{okey}_{mk}", (lo, hi))
+                if (lo, hi) != (ov[0], ov[-1]):
+                    exp[other] = [lo, hi]
         # 残り (描画軸でない次元の範囲) は画面に無い → 写せない項目として残る
         self.expect(R, exp)
 
@@ -1209,6 +1225,29 @@ class _Mapper:
         elif self.take(f"{A}.time_axis_format") is not None:
             self.consumed.discard(f"{A}.time_axis_format")
             self.expect(f"{A}.time_axis_format", None)
+        # 時間軸の範囲の手動指定 (axis_settings_ui「時間軸の範囲を手動指定」: ISO 文字列の 2 値)。
+        # 時刻でない軸の x_lim / y_lim は断面の画面に無い → 写せない項目
+        tlim_name = "x_lim" if x_is_time else ("y_lim" if y_is_time else None)
+        for name in ("x_lim", "y_lim"):
+            v = self.take(f"{A}.{name}")
+            if name != tlim_name:
+                if v is not None:
+                    self.consumed.discard(f"{A}.{name}")
+                    self.expect(f"{A}.{name}", None)
+                continue
+            self.put(f"tlim_manual_{mk}", v is not None)
+            if v is None:
+                continue
+            try:
+                lo, hi = (parse_time_text(x) for x in v)
+            except (TypeError, ValueError):
+                lo = hi = None
+            if lo is None or hi is None:
+                raise HydrateError(t("{path}: 時間軸の範囲 {value} は ISO 形式の時刻 2 つ [開始, 終了] にしてください",
+                                     path=f"{A}.{name}", value=v))
+            self.put(f"tlim_lo_{mk}", lo)
+            self.put(f"tlim_hi_{mk}", hi)
+            self.expect(f"{A}.{name}", [lo, hi])
         # ラベル (空欄 = None。画面の初期値は「次元名 [units]」だが、封筒の値をそのまま写す)
         for name, key in (("x_label", f"xlab_{mk}_{x_key}"), ("y_label", f"ylab_{mk}_{y_dim}")):
             v = self.take(f"{A}.{name}")
@@ -1262,8 +1301,13 @@ class _Mapper:
                 self.expect(f"{rotation_panel}.{ax}tick_rotation", self.state[f"hm_{ax}rot_{mk}"])
         self._tick_mode(A, mk, "x", available=not x_is_time)
         self._tick_mode(A, mk, "y", available=not y_is_time)
-        self.flag(f"{A}.show_x_minor_ticks", f"xminor_{mk}", available=minor)
-        self.flag(f"{A}.show_y_minor_ticks", f"yminor_{mk}", available=minor)
+        # 時間軸の show_*_minor_ticks は _time_ticks が「補助目盛」(自動) に写す (checkbox は時間軸に無い)
+        self._time_ticks(A, mk, "x", available=x_is_time)
+        self._time_ticks(A, mk, "y", available=y_is_time)
+        if not x_is_time:
+            self.flag(f"{A}.show_x_minor_ticks", f"xminor_{mk}", available=minor)
+        if not y_is_time:
+            self.flag(f"{A}.show_y_minor_ticks", f"yminor_{mk}", available=minor)
         tw = self.take(f"{A}.tick_width")
         self.put(f"tickwuse_{mk}", tw is not None)
         if tw is not None:
@@ -1271,7 +1315,8 @@ class _Mapper:
         # 目盛線 (色・太さ・線種は x か y が on のときだけ画面に出る)
         G = f"{A}.grid"
         if not grid:                                        # heatmap に目盛線は無い → 変えてあれば写せない項目
-            for k, d in (("show_x", False), ("show_y", False), ("color", "gray"), ("width", 0.5), ("linestyle", ":")):
+            for k, d in (("show_x", False), ("show_y", False), ("color", "gray"), ("width", 0.5), ("linestyle", ":"),
+                         ("minor", False)):
                 if _get(self.fc, f"{G}.{k}") != d:
                     self.expect(f"{G}.{k}", d)
             return
@@ -1285,11 +1330,51 @@ class _Mapper:
                 self.consumed.discard(f"{G}.linestyle")
                 self.put(f"gridls_{mk}", ":")
                 self.expect(f"{G}.linestyle", ":")
+            self.flag(f"{G}.minor", f"gridminor_{mk}", available=True)
         else:
             for k, d in (("color", "gray"), ("width", 0.5), ("linestyle", ":")):
                 if self.take(f"{G}.{k}") != d:
                     self.consumed.discard(f"{G}.{k}")
                     self.expect(f"{G}.{k}", d)
+            self.flag(f"{G}.minor", f"gridminor_{mk}", available=False)   # 目盛線 off では checkbox が出ない
+
+    def _time_ticks(self, A: str, mk: str, ax: str, *, available: bool) -> None:
+        """日時軸の目盛間隔 (_time_tick_ui: 主目盛の単位 × 数、補助目盛 = なし / 自動 / 単位 × 数)。時間軸でない軸
+        (available=False) には無い。render.time_tick_locator_spec が自動に落とす値 (未知の単位・1 未満の数) は
+        画面では「自動」/「なし」になるので写せない項目として既定に戻す。
+
+        補助目盛の「自動」= `show_{ax}_minor_ticks` (時間軸では checkbox が無く、この selectbox に統合)。
+        `minor_unit` があればそれが勝ち (render も同じ優先順位)、`show_*_minor_ticks` は画面で False になるので
+        既定に正規化する (描画は変わらないので写せない項目には数えない)。"""
+        T = f"{A}.{ax}_time_ticks"
+        default = {"unit": None, "step": 1, "minor_unit": None, "minor_step": 1}
+        if not available:
+            for k, d in default.items():
+                if _get(self.fc, f"{T}.{k}") not in (d, None):
+                    self.expect(f"{T}.{k}", d)
+            return
+        show_path = f"{A}.show_{ax}_minor_ticks"
+        show = bool(self.take(show_path))
+        for unit_key, step_key, widget_unit, widget_step, none_choice in (
+                ("unit", "step", f"{ax}ttick_unit_{mk}", f"{ax}ttick_step_{mk}", "auto"),
+                ("minor_unit", "minor_step", f"{ax}tminor_unit_{mk}", f"{ax}tminor_step_{mk}",
+                 "auto" if show else "none")):
+            unit, step = self.take(f"{T}.{unit_key}"), self.take(f"{T}.{step_key}")
+            if mc_render.time_tick_locator_spec(unit, 1 if step is None else step) is None:
+                self.put(widget_unit, none_choice)
+                if unit is not None:
+                    self.consumed.discard(f"{T}.{unit_key}")
+                    self.expect(f"{T}.{unit_key}", None)
+                if step not in (None, 1):
+                    self.consumed.discard(f"{T}.{step_key}")
+                self.expect(f"{T}.{step_key}", 1)
+                continue
+            self.put(widget_unit, str(unit))
+            n = self.num(f"{T}.{step_key}", 1, 1000, as_int=True, default=1)
+            self.put(widget_step, n)
+            self.expect(f"{T}.{step_key}", n)
+            if unit_key == "minor_unit" and show:
+                self.expect(show_path, False)
 
     def _tick_mode(self, A: str, mk: str, ax: str, *, available: bool) -> None:
         """目盛位置 (自動 / 等間隔 / 位置を直接指定 + カスタムラベル)。時間軸 (available=False) には無い。"""
@@ -2692,7 +2777,19 @@ class _Mapper:
                                          self.take(f"{E}.color"))
         on = bool(emp_levels) or emp_lw is not None or emp_color is not None
         self.put(f"cont_emp_on_{lid}", on)
+        # 対象レベルの等値線ラベル (selectbox は強調 on のときだけ画面にある。off や
+        # 選択肢に無い値は既定 "inherit" に戻る)
+        mode = self.take(f"{E}.label_mode")
+        mode = mode if (on and mode in EMPHASIS_LABEL_MODE_LABELS) else "inherit"
+        self.expect(f"{E}.label_mode", mode)
         if on:
+            self.put(f"cont_emp_lab_{lid}", mode)
+            if mode == "on" and not show:
+                # 等値線ラベル off + 対象レベルに付ける: 文字サイズ・書式の入力は強調の枠にある
+                self.put(f"cont_emp_labfs_{lid}", self.state[f"cont_labfs_{lid}"])
+                self.put(f"cont_emp_fmt_{lid}", self.state[f"cont_fmt_{lid}"])
+                self.expect(f"{lab}.fontsize", self.state[f"cont_labfs_{lid}"])
+                self.expect(f"{lab}.fmt", self.state[f"cont_fmt_{lid}"])
             lv = sorted({float(v) for v in (emp_levels or [])})
             self.put(f"cont_emp_lv_{lid}", ", ".join(f"{v:g}" for v in lv))
             self.expect(f"{E}.levels", lv or None)

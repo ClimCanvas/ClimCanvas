@@ -695,22 +695,48 @@ def apply_contour_emphasis(cs, style: dict) -> None:
                           for i, e in enumerate(is_emph)])
 
 
-def contour_label_levels(style: dict, levels):
-    """clabel に渡すレベル列を返す (None = 全レベルにラベル)。
+def contour_label_plan(style: dict) -> tuple[bool, bool, list[float] | None]:
+    """等値線ラベルを (対象レベルに付けるか, 他のレベルに付けるか, 対象レベル値) で返す。
 
-    「指定レベルの強調・非表示」で太さ 0 (非表示) にしたレベルは、線と
-    一緒にラベルも消す。levels は描画結果の cs.levels。レベルの一致判定は
-    apply_contour_emphasis と同じ許容誤差。scriptgen の
-    _contour_label_levels_lines と1対1対応。
+    「他のレベル」は「等値線ラベルを表示」(labels.show) どおり。「指定レベルの強調・非表示」の
+    対象レベルは label_mode で labels.show とは独立に決める: "inherit" (旧設定のキー無しも
+    同じ) = labels.show に従う / "on" = labels.show が off でも付ける / "off" = on でも
+    付けない。太さ 0 (非表示) の対象レベルにはどの値でも付けない (線と一緒にラベルも消す)。
+    対象レベルが無ければ (show, show, None)。render / scriptgen 共用
+    (contour_labels_enabled / contour_label_levels / _contour_label_levels_lines の土台)。
     """
+    show = bool((style.get("labels") or {}).get("show"))
     emp = style.get("emphasis") or {}
     targets = emp.get("levels")
+    if not targets:
+        return show, show, None
     lw = emp.get("linewidth")
-    if not targets or lw is None or float(lw) != 0.0:
+    hidden = lw is not None and float(lw) == 0.0
+    mode = emp.get("label_mode") or "inherit"
+    on_targets = (not hidden) and (mode == "on" or (mode == "inherit" and show))
+    return on_targets, show, [float(v) for v in targets]
+
+
+def contour_labels_enabled(style: dict) -> bool:
+    """clabel を呼ぶか: 「等値線ラベルを表示」が on か、強調の対象レベルに「付ける」
+    (label_mode "on") のとき。scriptgen も同じ判定で clabel の行を出す。"""
+    on_targets, on_others, _ = contour_label_plan(style)
+    return on_targets or on_others
+
+
+def contour_label_levels(style: dict, levels):
+    """clabel に渡すレベル列を返す (None = 全レベルにラベル = levels 引数なし)。
+
+    contour_label_plan で対象レベルにも他のレベルにも付けるなら None (従来どおり)、
+    片方だけなら該当するレベルの値を描画結果 cs.levels から選ぶ。レベルの一致判定は
+    apply_contour_emphasis と同じ許容誤差。scriptgen の _contour_label_levels_lines と
+    1対1対応。
+    """
+    on_targets, on_others, targets = contour_label_plan(style)
+    if targets is None or (on_targets and on_others):
         return None
-    targets = [float(v) for v in targets]
-    return [float(lev) for lev in levels
-            if not any(abs(float(lev) - t) <= 1e-9 for t in targets)]
+    is_target = [any(abs(float(lev) - t) <= 1e-9 for t in targets) for lev in levels]
+    return [float(lev) for lev, e in zip(levels, is_target) if (e if on_targets else not e)]
 
 
 def vector_v_dataset_id(layer: dict) -> str:
@@ -1977,6 +2003,46 @@ def lonlat_tick_label(value, x, lon, lat):
     ew = "E" if lo > 0 else ("W" if lo < 0 else "")
     ns = "N" if la > 0 else ("S" if la < 0 else "")
     return f"{value:g}\n{abs(lo):.1f}\u00b0{ew}\n{abs(la):.1f}\u00b0{ns}"
+
+
+def pcolormesh_edges(x, y, log_x=False, log_y=False):
+    """Cell edges for ``pcolormesh(..., shading="flat")`` from centre coordinates.
+
+    ``x`` and ``y`` are the 1-D coordinates of the data columns and rows (any
+    order; ``x`` may be datetime64). On a linear axis the edges are the
+    midpoints between neighbouring centres, extrapolated by half a step at
+    both ends: the same cells matplotlib builds for ``shading="nearest"``. On
+    a logarithmic axis (``log_x`` / ``log_y``) the midpoints are geometric
+    means and both ends are extrapolated by the same ratio, so every cell is
+    centred on its coordinate in log space and no edge becomes zero or
+    negative (linear midpoints of 1000, 100, ..., 0.01 hPa end at -0.035).
+    A single centre gives a zero-width cell, as in matplotlib. Returns
+    ``(x_edges, y_edges)``.
+    """
+    def _edges(v, log):
+        v = np.asarray(v)
+        if v.size < 2:
+            return np.concatenate([v, v])
+        if log:
+            v = v.astype(float)
+            mid = np.sqrt(v[1:] * v[:-1])
+            return np.concatenate([v[:1] * v[:1] / mid[:1], mid, v[-1:] * v[-1:] / mid[-1:]])
+        d = np.diff(v) / 2
+        return np.concatenate([v[:1] - d[:1], v[:-1] + d, v[-1:] + d[-1:]])
+
+    return _edges(x, log_x), _edges(y, log_y)
+
+
+def pcolormesh_log_axes(axis_cfg: dict | None) -> tuple[bool, bool]:
+    """pcolormesh の格子の縁を対数空間で作る軸 (log_x, log_y)。render/scriptgen 共用。
+
+    axis_cfg が無い (地図) か両方 False なら従来どおり matplotlib の shading="auto"
+    (線形の中点) に任せ、既存の図を変えない。どちらかが True のときだけ
+    pcolormesh_edges で縁を明示し shading="flat" で描く (断面図の気圧軸)。
+    """
+    if not axis_cfg:
+        return False, False
+    return bool(axis_cfg.get("log_x")), bool(axis_cfg.get("log_y"))
 
 
 def ground_pressure_from_height(z, lev, zs):
@@ -3698,9 +3764,12 @@ def _apply_axis_grid(ax, axis_cfg: dict, *, legacy_show: bool = False) -> None:
     show_y = grid.get("show_y", fallback)
     if show_x or show_y:
         which = "both" if (show_x and show_y) else ("x" if show_x else "y")
-        ax.grid(axis=which, color=grid.get("color", "gray"),
-                linewidth=grid.get("width", 0.5),
-                linestyle=grid.get("linestyle", ":"))
+        style = dict(color=grid.get("color", "gray"), linewidth=grid.get("width", 0.5),
+                     linestyle=grid.get("linestyle", ":"))
+        ax.grid(axis=which, **style)
+        if grid.get("minor"):
+            # 補助目盛の位置にも同じ様式で (補助目盛の locator が無い軸には何も出ない)
+            ax.grid(True, which="minor", axis=which, **style)
 
 
 def _apply_minor_ticks(ax, axis_cfg: dict) -> None:
@@ -3711,21 +3780,91 @@ def _apply_minor_ticks(ax, axis_cfg: dict) -> None:
         ax.yaxis.set_minor_locator(mticker.AutoMinorLocator())
 
 
-def _apply_log_scales(ax, axis_cfg: dict, *, scalar_formatter: bool,
+TIME_TICK_UNITS = ("year", "month", "day", "hour", "minute")
+
+
+def time_tick_locator_spec(unit, step):
+    """日時軸の目盛間隔 → (matplotlib.dates の Locator 名, kwargs)。render/scriptgen 共用。
+
+    year は YearLocator(base=step) (step で割り切れる年の 1 月 1 日)。他は AutoDateLocator と同じく
+    周期の先頭から step ごと: MonthLocator(bymonth=range(1, 13, step)) (1・4・7・10 月の 1 日など)、
+    DayLocator(bymonthday=range(1, 32, step))、HourLocator(byhour=range(0, 24, step))、
+    MinuteLocator(byminute=range(0, 60, step))。**interval=step は使わない** (RRuleLocator の interval
+    は表示範囲から逆算した dtstart を起点に刻むので、12 時間ごとが 06・18 時になる)。
+    unit が None か未知、step が 1 未満・数値でないときは None (自動のまま)。
+    """
+    if unit not in TIME_TICK_UNITS:
+        return None
+    try:
+        n = int(step)
+    except (TypeError, ValueError):
+        return None
+    if n < 1:
+        return None
+    if unit == "year":
+        return "YearLocator", {"base": n}
+    name, key, lo, hi = {"month": ("MonthLocator", "bymonth", 1, 13),
+                         "day": ("DayLocator", "bymonthday", 1, 32),
+                         "hour": ("HourLocator", "byhour", 0, 24),
+                         "minute": ("MinuteLocator", "byminute", 0, 60)}[unit]
+    return name, {key: range(lo, hi, n)}
+
+
+def time_tick_plan(axis_cfg: dict, which: str) -> dict:
+    """日時軸 which ("x" / "y") の目盛の計画 {"major": spec | None, "minor": spec | None, "format": str | None}。
+
+    spec は time_tick_locator_spec の返り値、format は time_axis_format。render/scriptgen 共用。
+    major を指定して format が無いときは、新しい locator に結び付けた AutoDateFormatter を使う
+    (日時軸の既定の AutoDateFormatter は置き換える前の AutoDateLocator を見て書式を決めるため)。
+    """
+    cfg = axis_cfg.get(f"{which}_time_ticks") or {}
+    return {"major": time_tick_locator_spec(cfg.get("unit"), cfg.get("step", 1)),
+            "minor": time_tick_locator_spec(cfg.get("minor_unit"), cfg.get("minor_step", 1)),
+            "format": axis_cfg.get("time_axis_format") or None}
+
+
+def _apply_time_axis_ticks(ax, axis_cfg: dict, which: str) -> None:
+    """日時軸の目盛間隔 (x_time_ticks / y_time_ticks) と書式 (time_axis_format) を当てる。
+    scriptgen._time_axis_tick_lines と1対1対応。_apply_tick_settings / _apply_minor_ticks の後に
+    呼ぶ (補助目盛の間隔は AutoMinorLocator より優先)。間隔も書式も無ければ何もしない。"""
+    plan = time_tick_plan(axis_cfg, which)
+    axis = getattr(ax, f"{which}axis")
+    if plan["major"]:
+        name, kw = plan["major"]
+        loc = getattr(mdates, name)(**kw)
+        axis.set_major_locator(loc)
+        if not plan["format"]:
+            axis.set_major_formatter(mdates.AutoDateFormatter(loc))
+    if plan["format"]:
+        axis.set_major_formatter(mdates.DateFormatter(plan["format"]))
+    if plan["minor"]:
+        name, kw = plan["minor"]
+        axis.set_minor_locator(getattr(mdates, name)(**kw))
+
+
+def _apply_log_scales(ax, axis_cfg: dict, *, plain_formatter: bool,
                       axes: str = "xy") -> None:
     """log_x / log_y を当てる。scriptgen._log_scale_lines と1対1対応。
 
-    scalar_formatter=True は section_2d / line_1d の流儀 (ScalarFormatter +
-    minor NullFormatter で 10^n 表記を避ける)。False は scatter 系の素の
+    plain_formatter=True は section_2d / line_1d の流儀 (主目盛を "%g" の
+    FormatStrFormatter、補助目盛を NullFormatter にして 10^n 表記を避け、
+    1000 / 100 / 10 / 1 / 0.1 / 0.01 のように書く)。False は scatter 系の素の
     set_xscale / set_yscale (見た目互換のため揃えない)。
+
+    ScalarFormatter は使わない: LogLocator は表示範囲の外の目盛 (1e-3〜1e4 等)
+    も返すので ScalarFormatter の桁数推定が "%1.0f" に落ち、1 未満の目盛が
+    すべて "0" になる (成層圏上部まである気圧軸で 0.1 / 0.01 hPa が "0" と
+    出た実例、2026-12-08)。"%g" は 1 以上の目盛では ScalarFormatter と同じ
+    文字列 ("1000" 等) になる。例外は 1 桁しか表示しない狭い範囲 (10〜1 等) で、
+    ScalarFormatter が "10.0" / "1.0" と書いていたものが "10" / "1" になる。
     """
     for a in axes:
         if not axis_cfg.get(f"log_{a}"):
             continue
         getattr(ax, f"set_{a}scale")("log")
-        if scalar_formatter:
+        if plain_formatter:
             axis = getattr(ax, f"{a}axis")
-            axis.set_major_formatter(mticker.ScalarFormatter())
+            axis.set_major_formatter(mticker.FormatStrFormatter("%g"))
             axis.set_minor_formatter(mticker.NullFormatter())
 
 
@@ -3752,7 +3891,8 @@ def _set_axis_labels(ax, axis_cfg: dict, xlab, ylab) -> dict:
 
 def _apply_invert_and_limits(ax, axis_cfg: dict, *, limits: bool = True) -> None:
     """軸の反転と手動範囲 (x_lim / y_lim)。scriptgen._invert_limit_lines と1対1対応。
-    section_2d は範囲を ranges で扱うので limits=False。"""
+    section_2d はデータの切り出しを ranges で扱うので limits=False とし、軸だけの手動範囲は
+    _apply_section_limits (section_axis_limits) で別に当てる。"""
     if axis_cfg.get("invert_x"):
         ax.invert_xaxis()
     if axis_cfg.get("invert_y"):
@@ -3762,6 +3902,42 @@ def _apply_invert_and_limits(ax, axis_cfg: dict, *, limits: bool = True) -> None
             ax.set_xlim(tuple(axis_cfg["x_lim"]))
         if axis_cfg.get("y_lim"):
             ax.set_ylim(tuple(axis_cfg["y_lim"]))
+
+
+def axis_limit_value(v):
+    """軸範囲の 1 値 (時間軸の ISO 文字列は datetime64、数値軸は float)。render/scriptgen 共用。"""
+    return np.datetime64(v) if isinstance(v, str) else float(v)
+
+
+def section_axis_limits(axis_cfg: dict) -> dict:
+    """断面 (section_2d) の軸の手動範囲を {"x": (下, 上) | None, "y": ...} で返す。render/scriptgen 共用。
+
+    断面ではデータの切り出しを panel.ranges が受け持ち、axis.x_lim / y_lim は**軸の両端だけ**を
+    決める (データの外まで延ばすとその期間・層は空白のまま残る。複数の段に分けた時間断面で
+    1 年あたりの幅を揃える、など)。時間軸は ISO 文字列 (datetime64 に変換)、数値軸は float。
+    2 値は小さい順に並べ、invert_x / invert_y が真なら (大, 小) にして反転の向きを保つ
+    (set_xlim / set_ylim は bottom > top で向きが決まるので、反転の後に小さい順で当てると
+    反転が戻ってしまう。1 次元プロットの x_lim / y_lim は入力の順のまま当てる従来どおり)。
+    """
+    out = {}
+    for which in ("x", "y"):
+        lim = axis_cfg.get(f"{which}_lim")
+        if not lim:
+            out[which] = None
+            continue
+        lo, hi = sorted(axis_limit_value(v) for v in lim)
+        out[which] = (hi, lo) if axis_cfg.get(f"invert_{which}") else (lo, hi)
+    return out
+
+
+def _apply_section_limits(ax, axis_cfg: dict) -> None:
+    """断面の軸の手動範囲 (section_axis_limits)。scriptgen._section_limit_lines と1対1対応。
+    _apply_invert_and_limits(limits=False) の後に呼ぶ。"""
+    lims = section_axis_limits(axis_cfg)
+    if lims["x"]:
+        ax.set_xlim(*lims["x"])
+    if lims["y"]:
+        ax.set_ylim(*lims["y"])
 
 
 def _draw_legend(ax, ax2, legend_cfg: dict) -> None:
@@ -3833,10 +4009,11 @@ def _render_section_2d(fig, panel: dict, datasets: dict[str, xr.Dataset],
     _apply_axis_grid(ax, axis_cfg, legacy_show=True)
     _apply_minor_ticks(ax, axis_cfg)
     _set_axis_labels(ax, axis_cfg, axis_cfg.get("x_label"), axis_cfg.get("y_label"))
-    _apply_log_scales(ax, axis_cfg, scalar_formatter=True, axes="y")
+    _apply_log_scales(ax, axis_cfg, plain_formatter=True, axes="y")
     # 目盛設定は対数軸の後に適用 (明示指定した目盛位置を対数の既定目盛より優先)
     _apply_tick_settings(ax, axis_cfg)
     _apply_invert_and_limits(ax, axis_cfg, limits=False)
+    _apply_section_limits(ax, axis_cfg)
 
     # 地形マスク: 軸の範囲 (対数・反転を含む) が決まった後に、地面より下を塗った多角形を
     # 全レイヤーの上に重ねる (scriptgen.section_panel と 1 対 1)
@@ -3865,11 +4042,10 @@ def _render_section_2d(fig, panel: dict, datasets: dict[str, xr.Dataset],
             ax.xaxis.set_major_formatter(mticker.FuncFormatter(
                 lambda v, pos=None, _r=ref: lonlat_tick_label(v, *_r)))
 
-    fmt = axis_cfg.get("time_axis_format")
-    if fmt:
-        time_axis = _section_time_axis(panel, datasets)
-        if time_axis:
-            getattr(ax, f"{time_axis}axis").set_major_formatter(mdates.DateFormatter(fmt))
+    # 時間軸 (時刻が x か y) の目盛間隔と書式
+    time_axis = _section_time_axis(panel, datasets)
+    if time_axis:
+        _apply_time_axis_ticks(ax, axis_cfg, time_axis)
 
     _apply_frame_background(ax, panel)
     _finish_panel(ax, panel)
@@ -3945,15 +4121,24 @@ def _transform_and_mask(da, panel: dict, layer: dict, datasets: dict, *, section
                          _maskout_mask_data(panel, layer, datasets, section=section))
 
 
-def _fill_artist(ax, da, xname: str, yname: str, style: dict, **extra_kw):
+def _fill_artist(ax, da, xname: str, yname: str, style: dict, axis_cfg: dict | None = None,
+                 **extra_kw):
     """塗りつぶしの描画呼び出し (地図・断面共通)。scriptgen._fill_call_lines と1対1対応。
 
     method="pcolormesh" / zero_white / 通常の contourf の3分岐。extra_kw は地図の
-    transform=ccrs.PlateCarree()。
+    transform=ccrs.PlateCarree()。axis_cfg は断面図の軸設定で、対数軸のとき
+    pcolormesh の格子の縁を対数空間で作る (pcolormesh_log_axes / pcolormesh_edges)。
     """
     alpha = fill_alpha(style)
     if style.get("method", "contourf") == "pcolormesh":
         cmap, norm = _fill_pcolormesh_kwargs(style, da)
+        log_x, log_y = pcolormesh_log_axes(axis_cfg)
+        if log_x or log_y:
+            x_edges, y_edges = pcolormesh_edges(da[xname], da[yname], log_x=log_x, log_y=log_y)
+            return ax.pcolormesh(
+                x_edges, y_edges, da,
+                cmap=cmap, norm=norm, shading="flat", alpha=alpha, **extra_kw,
+            )
         return ax.pcolormesh(
             da[xname], da[yname], da,
             cmap=cmap, norm=norm, shading="auto", alpha=alpha, **extra_kw,
@@ -4004,7 +4189,7 @@ def _contour_artist(fig, ax, da, xname: str, yname: str, style: dict,
     apply_contour_linestyles(cs, style)
     apply_contour_emphasis(cs, style)
     labels_cfg = style.get("labels", {})
-    if labels_cfg.get("show"):
+    if contour_labels_enabled(style):
         texts = ax.clabel(cs, contour_label_levels(style, cs.levels),
                           fontsize=labels_cfg.get("fontsize", 8),
                           fmt=labels_cfg.get("fmt", "%g"))
@@ -4066,7 +4251,8 @@ def _finish_vector(fig, ax, q, style: dict, norm_kw: dict, *, key_zorder=None):
 def _draw_fill_section(fig, ax, panel: dict, layer: dict, datasets: dict):
     da = _section_data(panel, layer, layer["variable"], datasets)
     da = _transform_and_mask(da, panel, layer, datasets, section=True)
-    cf = _fill_artist(ax, da, panel["x_dim"], panel["y_dim"], layer["style"])
+    cf = _fill_artist(ax, da, panel["x_dim"], panel["y_dim"], layer["style"],
+                      axis_cfg=panel.get("axis"))
     _record_shared_mappable(ax, cf)
     _add_colorbar(fig, ax, cf, layer["style"].get("colorbar", {}))
 
@@ -4171,9 +4357,11 @@ def _style_secondary_axis(ax2, axis_cfg: dict, label_base: dict) -> None:
     cfg2 = secondary_axis_cfg(axis_cfg)
     grid = cfg2["grid"]
     if grid.get("show_y"):
-        ax2.grid(axis="y", color=grid.get("color", "gray"),
-                 linewidth=grid.get("width", 0.5),
-                 linestyle=grid.get("linestyle", ":"))
+        style = dict(color=grid.get("color", "gray"), linewidth=grid.get("width", 0.5),
+                     linestyle=grid.get("linestyle", ":"))
+        ax2.grid(axis="y", **style)
+        if grid.get("minor"):
+            ax2.grid(True, which="minor", axis="y", **style)
     if cfg2.get("show_y_minor_ticks"):
         ax2.yaxis.set_minor_locator(mticker.AutoMinorLocator())
     if cfg2.get("y_label"):
@@ -4183,7 +4371,8 @@ def _style_secondary_axis(ax2, axis_cfg: dict, label_base: dict) -> None:
         ax2.set_ylabel(cfg2["y_label"], **kw)
     if cfg2.get("log_y"):
         ax2.set_yscale("log")
-        ax2.yaxis.set_major_formatter(mticker.ScalarFormatter())
+        # 第1軸 (_apply_log_scales) と同じ "%g" 表記 (ScalarFormatter は 1 未満が "0" になる)
+        ax2.yaxis.set_major_formatter(mticker.FormatStrFormatter("%g"))
         ax2.yaxis.set_minor_formatter(mticker.NullFormatter())
     # 縦軸の左右入れ替え: 第1軸→右は _apply_tick_settings が行う。第2軸→左は
     # ここで扱う。目盛文字の非表示設定より前 (第1軸と同じ理由)
@@ -4261,7 +4450,7 @@ def _render_line_1d(fig, panel: dict, datasets: dict[str, xr.Dataset],
     _apply_minor_ticks(ax, axis_cfg)
     label_base = _set_axis_labels(ax, axis_cfg,
                                   axis_cfg.get("x_label"), axis_cfg.get("y_label"))
-    _apply_log_scales(ax, axis_cfg, scalar_formatter=True)
+    _apply_log_scales(ax, axis_cfg, plain_formatter=True)
     # 目盛設定は対数軸の後に適用 (明示指定した目盛位置を対数の既定目盛より優先)
     _apply_tick_settings(ax, axis_cfg)
     # 余白除去は invert / x_lim より前に適用 (autoscale を再計算するため)
@@ -4281,13 +4470,12 @@ def _render_line_1d(fig, panel: dict, datasets: dict[str, xr.Dataset],
             ax.set_ylim(lim1)
             ax2.set_ylim(lim2)
 
-    # 時間軸の書式 (x_dim が time のとき)
-    fmt = axis_cfg.get("time_axis_format")
-    if fmt and panel.get("layers") and panel.get("x_dim"):
+    # 時間軸の目盛間隔と書式 (x_dim が time のとき)
+    if panel.get("layers") and panel.get("x_dim"):
         ds = datasets[panel["layers"][0]["dataset_id"]]
         time_dim = detect_coord_roles(ds).get("time")
         if time_dim and panel["x_dim"] == time_dim:
-            ax.xaxis.set_major_formatter(mdates.DateFormatter(fmt))
+            _apply_time_axis_ticks(ax, axis_cfg, "x")
 
     _apply_frame_background(ax, panel)
     if ax2 is not None:
@@ -5050,7 +5238,7 @@ def _render_dist_1d(fig, panel: dict, datasets: dict[str, xr.Dataset],
         ax2.yaxis.tick_left()
         ax2.yaxis.set_label_position("left")
     _apply_axis_grid(ax, axis_cfg)
-    _apply_log_scales(ax, axis_cfg, scalar_formatter=False)
+    _apply_log_scales(ax, axis_cfg, plain_formatter=False)
     _apply_minor_ticks(ax, axis_cfg)
     xlab, ylab = dist_axis_labels(panel, datasets)
     label_base = _set_axis_labels(ax, axis_cfg, xlab, ylab)
@@ -5095,7 +5283,7 @@ def _render_agg_2d(fig, panel: dict, datasets: dict[str, xr.Dataset],
             raise NotImplementedError(f"Unsupported layer kind: {kind}")
     axis_cfg = panel.get("axis", {})
     _apply_axis_grid(ax, axis_cfg)
-    _apply_log_scales(ax, axis_cfg, scalar_formatter=False)
+    _apply_log_scales(ax, axis_cfg, plain_formatter=False)
     _apply_minor_ticks(ax, axis_cfg)
     xlab, ylab = agg_axis_labels(panel, datasets)
     _set_axis_labels(ax, axis_cfg, xlab, ylab)
@@ -5125,7 +5313,7 @@ def _render_scatter_2d(fig, panel: dict, datasets: dict[str, xr.Dataset],
             raise NotImplementedError(f"Unsupported layer kind: {kind}")
     axis_cfg = panel.get("axis", {})
     _apply_axis_grid(ax, axis_cfg)
-    _apply_log_scales(ax, axis_cfg, scalar_formatter=False)
+    _apply_log_scales(ax, axis_cfg, plain_formatter=False)
     _apply_minor_ticks(ax, axis_cfg)
     _set_axis_labels(ax, axis_cfg, axis_cfg.get("x_label"), axis_cfg.get("y_label"))
     # 目盛設定は対数軸の後に適用 (明示指定した目盛位置を対数の既定目盛より優先)

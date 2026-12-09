@@ -16,7 +16,7 @@ from climcanvas.ui.i18n import current_lang, t, tr_labels
 from climcanvas.ui.layer_ui import LAYER_UI, _default_dim_index
 from climcanvas.ui.widgets import (color_selector, coord_label,
                                    dim_choice_label, dim_choices,
-                                   fontsize_input, section_header,
+                                   fontsize_input, parse_time_text, section_header,
                                    time_labels_and_values, transformed_range,
                                    value_transform_state)
 
@@ -26,6 +26,13 @@ _COORD_LABELS = {"axes": "図に対する相対位置 (axes)",
 _TL_LOC_LABELS = TITLE_LOC_LABELS      # 時刻表示の位置 (タイトルの位置と同じ選択肢)
 _TICK_MODE_LABELS = {"auto": "自動", "interval": "等間隔 (0 で非表示)",
                      "positions": "位置を直接指定"}
+# 日時軸の目盛間隔の単位 (render.TIME_TICK_UNITS + 自動 / なし)
+_TIME_TICK_UNIT_LABELS = {"auto": "自動", "year": "年", "month": "月", "day": "日",
+                          "hour": "時", "minute": "分"}
+# 補助目盛: なし / 自動 (= show_*_minor_ticks の AutoMinorLocator) / 単位 × 数。時間軸では「補助目盛を表示」の
+# checkbox を出さず、この 1 つにまとめる (2026-12-09)
+_TIME_MINOR_UNIT_LABELS = {"none": "なし", "auto": "自動", "year": "年", "month": "月", "day": "日",
+                           "hour": "時", "minute": "分"}
 _REFLINE_ORI_LABELS = {"y": "横線 (y 一定)", "x": "縦線 (x 一定)"}
 _SPAN_ORI_LABELS = {"x": "x軸の範囲 (縦帯)", "y": "y軸の範囲 (横帯)"}
 
@@ -826,6 +833,29 @@ def axis_settings_ui(ds, roles, x_dim, y_dim, mode_key, header_label="軸・ラ�
         if x_is_time or y_is_time:
             axis["time_axis_format"] = strftime_format_ui(t("時間軸の書式"),
                                                            f"tfmt_{mode_key}")
+            # 時間軸の範囲の手動指定。データの切り出し (「時刻範囲」のスライダー = ranges) とは
+            # 別に、軸の両端だけをデータの外まで延ばせる (その期間は空白のまま)。値は ISO 文字列で
+            # axis.x_lim / y_lim に入れ、render.section_axis_limits が datetime64 と反転の向きに
+            # 解決する (2026-12-09)
+            tlabels = time_labels_and_values(ds[x_dim if x_is_time else y_dim].values)[0]
+            if st.checkbox(
+                    t("時間軸の範囲を手動指定"), value=False, key=f"tlim_manual_{mode_key}",
+                    help=t("データの切り出しは「時刻範囲」のスライダーのまま、軸の両端だけをここで"
+                           "決める。データの外まで延ばすとその期間は空白になる (複数の段で 1 年"
+                           "あたりの幅を揃えるときなど)。段の端で等値線が切れないようにするには、"
+                           "「時刻範囲」を前後 1 ステップ広めに取る")):
+                c1, c2 = st.columns(2)
+                lo_txt = c1.text_input(t("時間軸 開始"), value=tlabels[0],
+                                       key=f"tlim_lo_{mode_key}")
+                hi_txt = c2.text_input(t("時間軸 終了"), value=tlabels[-1],
+                                       key=f"tlim_hi_{mode_key}")
+                lo_iso, hi_iso = parse_time_text(lo_txt), parse_time_text(hi_txt)
+                if lo_iso is None or hi_iso is None:
+                    st.warning(t("時間軸の範囲 {lo} 〜 {hi} を時刻として解釈できません。ISO 形式 "
+                                 "(例 2024-01-01 や 2024-01-01T12:00) で入力してください",
+                                 lo=lo_txt, hi=hi_txt))
+                else:
+                    axis["x_lim" if x_is_time else "y_lim"] = [lo_iso, hi_iso]
     with st.expander(t("ラベル"), expanded=False):
         axis["x_label"] = st.text_input(t("x軸ラベル"),
                                         value=(coord_label(ds, roles, x_dim)
@@ -1125,6 +1155,48 @@ def _tick_mode_ui(axis: dict, mode_key: str, ax: str, *, mode_label: str,
                     axis[f"{ax}_tick_labels"] = labels
 
 
+def _time_tick_ui(axis: dict, mode_key: str, ax: str, *, unit_label: str, step_label: str,
+                  minor_unit_label: str, minor_step_label: str) -> None:
+    """日時軸の目盛間隔 (主目盛の単位 × 数、補助目盛 = なし / 自動 / 単位 × 数) の共通部品。
+
+    ax = "x" / "y"。書き込み先は axis[f"{ax}_time_ticks"] (config._axis_text_defaults。
+    単位 None = 自動 / 補助目盛なし) と axis[f"show_{ax}_minor_ticks"] (補助目盛「自動」のときだけ True。
+    時間軸では「補助目盛を表示」の checkbox を出さず、この selectbox に統合している)。
+    widget key は {ax}ttick_unit_ / {ax}ttick_step_ / {ax}tminor_unit_ / {ax}tminor_step_。
+    表示文字列は呼び出し側で t() 済みのものを受け取る (_tick_mode_ui と同じ理由)。
+    render.time_tick_plan が locator に解決する (2026-12-09)。
+    """
+    cfg = {"unit": None, "step": 1, "minor_unit": None, "minor_step": 1}
+    c1, c2 = st.columns(2)
+    unit = c1.selectbox(
+        unit_label, list(_TIME_TICK_UNIT_LABELS),
+        format_func=tr_labels(_TIME_TICK_UNIT_LABELS).get, key=f"{ax}ttick_unit_{mode_key}",
+        help=t("主目盛の間隔。自動は matplotlib が軸の長さから決める。単位を選ぶと右の数ごとに"
+               "目盛を置く (例: 年 × 2 で偶数年の 1 月 1 日、月 × 3 で 1・4・7・10 月の 1 日、"
+               "時 × 6 で 0・6・12・18 時)。数はその単位の周期 (月 12・日 31・時 24・分 60) の"
+               "先頭から数える (matplotlib の自動目盛と同じ)。目盛の文字の書式は「軸」の「時間軸の書式」"))
+    if unit != "auto":
+        cfg["unit"] = unit
+        cfg["step"] = int(c2.number_input(step_label, min_value=1, max_value=1000, value=1, step=1,
+                                          key=f"{ax}ttick_step_{mode_key}"))
+    minor_key = f"{ax}tminor_unit_{mode_key}"
+    if minor_key not in st.session_state and st.session_state.get(f"{ax}minor_{mode_key}"):
+        # 統合前 (〜2026-12-09) のセッション: 時間軸で「補助目盛を表示」だけが真 → 「自動」に引き継ぐ
+        st.session_state[minor_key] = "auto"
+    c3, c4 = st.columns(2)
+    munit = c3.selectbox(
+        minor_unit_label, list(_TIME_MINOR_UNIT_LABELS),
+        format_func=tr_labels(_TIME_MINOR_UNIT_LABELS).get, key=minor_key,
+        help=t("なし / 自動 (主目盛の間を 4〜5 等分。日数で等分するので主目盛 年 × 2 なら半年刻み) / 単位 × 数 "
+               "(例: 主目盛 年 × 2 に対して 年 × 1)。時間軸では「補助目盛を表示」のチェックの代わりにここで選ぶ"))
+    axis[f"show_{ax}_minor_ticks"] = munit == "auto"
+    if munit not in ("none", "auto"):
+        cfg["minor_unit"] = munit
+        cfg["minor_step"] = int(c4.number_input(minor_step_label, min_value=1, max_value=1000, value=1,
+                                                step=1, key=f"{ax}tminor_step_{mode_key}"))
+    axis[f"{ax}_time_ticks"] = cfg
+
+
 def axis_ticks_ui(axis: dict, mode_key: str, x_is_time: bool = False,
                   y_is_time: bool = False, *, show_minor: bool = True,
                   show_grid: bool = True,
@@ -1132,8 +1204,9 @@ def axis_ticks_ui(axis: dict, mode_key: str, x_is_time: bool = False,
     """「目盛」expander (1次元・2次元プロット・断面図・heatmap 共通)。
     axis を直接更新する。
 
-    x_is_time / y_is_time が True のとき、その軸の目盛位置の手動指定 UI を
-    出さない (datetime 軸では MultipleLocator / FixedLocator が未対応のため)。
+    x_is_time / y_is_time が True のとき、その軸の目盛位置の手動指定 UI と
+    「補助目盛を表示」の checkbox を出さず、代わりに日時軸の目盛間隔 (_time_tick_ui:
+    主目盛の単位 × 数、補助目盛 = なし / 自動 / 単位 × 数) を出す。
     show_minor / show_grid を False (heatmap) にすると補助目盛・目盛線 (grid)
     のチェックを出さない (カテゴリ軸には不要なため)。
     rotation_panel (heatmap 専用): panel dict を渡すと x/y 目盛りラベルの
@@ -1176,7 +1249,12 @@ def axis_ticks_ui(axis: dict, mode_key: str, x_is_time: bool = False,
                 labels_help=t("位置の数と一致しないと無視される。"
                             "例: 0°, 90°E, 180°, 90°W"))
         else:
-            st.caption(t("x軸は時間軸のため、目盛位置の手動指定は未対応です"))
+            # 時間軸: 位置の直接指定の代わりに、単位 × 数の目盛間隔
+            _time_tick_ui(axis, mode_key, "x",
+                          unit_label=t("x軸 (時間軸) の目盛間隔の単位"),
+                          step_label=t("x軸の目盛間隔 (単位の数)"),
+                          minor_unit_label=t("x軸 (時間軸) の補助目盛"),
+                          minor_step_label=t("x軸の補助目盛の間隔 (単位の数)"))
         if rotation_panel is not None:
             rotation_panel["xtick_rotation"] = float(st.number_input(
                 t("x 目盛りラベルの回転 (度)"), -90.0, 90.0, 0.0, 5.0,
@@ -1194,21 +1272,27 @@ def axis_ticks_ui(axis: dict, mode_key: str, x_is_time: bool = False,
                 labels_label=t("y軸の目盛ラベル (位置と同数、カンマ区切り)"),
                 labels_help=t("位置の数と一致しないと無視される"))
         else:
-            st.caption(t("y軸は時間軸のため、目盛位置の手動指定は未対応です"))
+            _time_tick_ui(axis, mode_key, "y",
+                          unit_label=t("y軸 (時間軸) の目盛間隔の単位"),
+                          step_label=t("y軸の目盛間隔 (単位の数)"),
+                          minor_unit_label=t("y軸 (時間軸) の補助目盛"),
+                          minor_step_label=t("y軸の補助目盛の間隔 (単位の数)"))
         if rotation_panel is not None:
             rotation_panel["ytick_rotation"] = float(st.number_input(
                 t("y 目盛りラベルの回転 (度)"), -90.0, 90.0, 0.0, 5.0,
                 key=f"hm_yrot_{mode_key}",
                 help=t("カテゴリラベル (y軸の目盛位置が「自動」のとき) に適用される。"
                      "位置を手動指定した数値軸には効かない")))
-        # 補助目盛 (minor ticks) — x/y 個別
+        # 補助目盛 (minor ticks) — x/y 個別。時間軸の側は _time_tick_ui の「補助目盛」(自動) が書く
         if show_minor:
             c_mx, c_my = st.columns(2)
-            axis["show_x_minor_ticks"] = c_mx.checkbox(
-                t("x軸に補助目盛を表示"), value=False, key=f"xminor_{mode_key}",
-                help=t("AutoMinorLocator で主目盛の間に細かい目盛線を追加"))
-            axis["show_y_minor_ticks"] = c_my.checkbox(
-                t("y軸に補助目盛を表示"), value=False, key=f"yminor_{mode_key}")
+            if not x_is_time:
+                axis["show_x_minor_ticks"] = c_mx.checkbox(
+                    t("x軸に補助目盛を表示"), value=False, key=f"xminor_{mode_key}",
+                    help=t("AutoMinorLocator で主目盛の間に細かい目盛線を追加"))
+            if not y_is_time:
+                axis["show_y_minor_ticks"] = c_my.checkbox(
+                    t("y軸に補助目盛を表示"), value=False, key=f"yminor_{mode_key}")
         if st.checkbox(t("目盛の線の太さを指定"), value=False,
                         key=f"tickwuse_{mode_key}",
                         help=t("軸から突き出る目盛 (tick) の線の太さ (pt)。"
@@ -1237,6 +1321,10 @@ def axis_ticks_ui(axis: dict, mode_key: str, x_is_time: bool = False,
                     t("目盛線の線種"), list(GL_LINESTYLE_LABELS),
                     format_func=tr_labels(GL_LINESTYLE_LABELS).get,
                     key=f"gridls_{mode_key}")
+                grid["minor"] = st.checkbox(
+                    t("補助目盛にも目盛線を引く"), value=False, key=f"gridminor_{mode_key}",
+                    help=t("補助目盛がある軸 (「補助目盛を表示」か時間軸の「補助目盛」) で、補助目盛の位置にも"
+                           "主目盛と同じ色・太さ・線種の目盛線を引く"))
     return axis
 
 

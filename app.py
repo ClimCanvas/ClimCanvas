@@ -1322,8 +1322,13 @@ def _panel_state_snapshot(pid: int) -> dict:
 def _cfg_diff_paths(old, new, prefix=()):
     """ネストした panel 設定の葉の差分を (path, new_value) で列挙する。
 
-    list は同じ長さなら要素ごとに再帰し、長さが違えば構造変更とみなして
-    スキップする (レイヤーの追加・削除は全パネルへ伝播しない)。
+    list は同じ長さなら要素ごとに再帰する。長さが違うときは、トップレベルの
+    layers だけ構造変更とみなしてスキップし (レイヤーの追加・削除は
+    _sync_common_layers が同じ描画モードのパネルへ反映する)、それ以外のリスト
+    (目盛位置・目盛ラベル・レベルの直接指定・基準線・塗り範囲など) は値そのものの
+    変更として全体を伝播する (2026-12-09 修正: 以前は長さの違うリストをすべて
+    スキップしたため、全パネル共通で目盛位置から 1 つ消しても代表パネルにしか
+    反映されなかった)。
     """
     if isinstance(old, dict) and isinstance(new, dict):
         for k, nv in new.items():
@@ -1338,6 +1343,8 @@ def _cfg_diff_paths(old, new, prefix=()):
         if len(old) == len(new):
             for i, (ov, nv) in enumerate(zip(old, new)):
                 yield from _cfg_diff_paths(ov, nv, prefix + (i,))
+        elif prefix != ("layers",):
+            yield prefix, new
         return
     if old != new:
         yield prefix, new
@@ -2946,6 +2953,26 @@ def _tsec_mode_ui(datasets, ds, roles, mode_key):
         i0, i1 = tlabels.index(t0_lbl), tlabels.index(t1_lbl)
         ranges = ({} if (i0, i1) == (0, len(tlabels) - 1)
                   else {roles["time"]: [tvals[i0], tvals[i1]]})
+        # 時刻以外の軸 (鉛直・緯度・経度) の範囲。鉛直断面の「高度・気圧レベル範囲」と同じ
+        # select_slider で、種類ごとに key を分ける (選択肢が入れ替わっても前の種類の値が
+        # 残らないように)。全範囲なら ranges に書かない (2026-12-09)
+        other_dim = y_dim if tkind == "time_height" else x_dim
+        ovals = [float(v) for v in ds[other_dim].values]
+        if len(ovals) >= 2:
+            if tkind == "time_height":
+                o_lo, o_hi = st.select_slider(
+                    t("高度・気圧レベル範囲"), options=ovals,
+                    value=(ovals[0], ovals[-1]), key=f"tsec_levrange_{mode_key}")
+            elif tkind == "time_lat":
+                o_lo, o_hi = st.select_slider(
+                    t("緯度範囲"), options=ovals,
+                    value=(ovals[0], ovals[-1]), key=f"tsec_latrange_{mode_key}")
+            else:
+                o_lo, o_hi = st.select_slider(
+                    t("経度範囲"), options=ovals,
+                    value=(ovals[0], ovals[-1]), key=f"tsec_lonrange_{mode_key}")
+            if (o_lo, o_hi) != (ovals[0], ovals[-1]):
+                ranges[other_dim] = [o_lo, o_hi]
 
     variables = mc_dataset.section_variables(ds, x_dim, y_dim)
     variables_by_ds = {dsid: mc_dataset.section_variables(d, x_dim, y_dim)

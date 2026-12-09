@@ -391,6 +391,147 @@ def _time_height_config():
     return cfg
 
 
+def _time_height_xlim_config():
+    """時間–高度断面で、レベル範囲 (ranges) と時間軸の手動範囲 (axis.x_lim、ISO 文字列) を
+    データの外 (開始の前) まで延ばす。データの無い期間は空白のまま残る (複数の段で 1 年あたりの
+    幅を揃える使い方。2026-12-09)。render.section_axis_limits / scriptgen._section_limit_lines。"""
+    panel = mc_config.default_section_panel()
+    panel["x_dim"] = "time"
+    panel["y_dim"] = "level"
+    panel["selection"] = {"lat": 35.0, "lon": 140.0}
+    panel["ranges"] = {"level": [850.0, 200.0],
+                       "time": ["2024-01-01T00:00:00", "2024-01-02T06:00:00"]}
+    panel["axis"].update({"invert_y": True, "log_y": True, "y_label": "pressure [hPa]",
+                          "time_axis_format": "%d %HZ",
+                          "x_lim": ["2023-12-31T06:00:00", "2024-01-02T06:00:00"]})
+    panel["axis"]["grid"].update({"show_x": True})
+    panel["title"] = "time-height with manual time-axis range"
+    fill = mc_config.default_fill_layer("ds0", "t")
+    contour = mc_config.default_contour_layer("ds0", "t")
+    contour["style"]["labels"]["show"] = False
+    panel["layers"] = [fill, contour]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _hovmoller_ylim_config():
+    """Hovmöller (時間が縦軸・反転) で時間軸の手動範囲 (axis.y_lim) をデータの終わりの後まで
+    延ばす。反転した軸でも範囲の向きが保たれる (section_axis_limits が (大, 小) にする)。"""
+    panel = mc_config.default_section_panel()
+    panel["x_dim"] = "lat"
+    panel["y_dim"] = "time"
+    panel["selection"] = {"lon": 140.0}
+    panel["axis"].update({"invert_y": True, "x_label": "latitude",
+                          "y_lim": ["2024-01-01T00:00:00", "2024-01-03T12:00:00"]})
+    panel["title"] = "Hovmoller with manual time-axis range"
+    fill = mc_config.default_fill_layer("ds0", "precip")
+    fill["style"].update({"cmap": "viridis", "extend": "max",
+                          "levels": [0.0, 1.0, 2.0, 5.0, 10.0, 20.0]})
+    panel["layers"] = [fill]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _time_height_time_ticks_config():
+    """時間–高度断面の日時軸の目盛間隔 (axis.x_time_ticks: 主目盛 12 時間・補助目盛 6 時間、書式なし →
+    新しい locator に結び付いた AutoDateFormatter)。render._apply_time_axis_ticks /
+    scriptgen._time_axis_tick_lines (2026-12-09)。"""
+    panel = mc_config.default_section_panel()
+    panel["x_dim"] = "time"
+    panel["y_dim"] = "level"
+    panel["selection"] = {"lat": 35.0, "lon": 140.0}
+    panel["axis"].update({"invert_y": True, "y_label": "pressure [hPa]",
+                          "x_time_ticks": {"unit": "hour", "step": 12,
+                                           "minor_unit": "hour", "minor_step": 6}})
+    # 目盛線を補助目盛 (6 時間) にも (grid.minor、2026-12-09)
+    panel["axis"]["grid"].update({"show_x": True, "minor": True})
+    panel["title"] = "time-height with time tick intervals"
+    fill = mc_config.default_fill_layer("ds0", "t")
+    panel["layers"] = [fill]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _hovmoller_time_ticks_config():
+    """Hovmöller (時間が縦軸・反転) の日時軸の目盛間隔 (axis.y_time_ticks: 主目盛 1 日 + 書式 "%m-%d"、
+    補助目盛 6 時間。show_y_minor_ticks の AutoMinorLocator より補助目盛の間隔が優先される)。"""
+    panel = mc_config.default_section_panel()
+    panel["x_dim"] = "lat"
+    panel["y_dim"] = "time"
+    panel["selection"] = {"lon": 140.0}
+    panel["axis"].update({"invert_y": True, "x_label": "latitude", "time_axis_format": "%m-%d",
+                          "show_y_minor_ticks": True,
+                          "y_time_ticks": {"unit": "day", "step": 1,
+                                           "minor_unit": "hour", "minor_step": 6}})
+    panel["title"] = "Hovmoller with time tick intervals"
+    fill = mc_config.default_fill_layer("ds0", "precip")
+    fill["style"].update({"cmap": "viridis", "extend": "max",
+                          "levels": [0.0, 1.0, 2.0, 5.0, 10.0, 20.0]})
+    panel["layers"] = [fill]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _line_1d_time_ticks_config():
+    """1 次元プロット (x = 時刻) の日時軸の目盛間隔 (主目盛 6 時間 + 書式 "%d %HZ"、補助目盛 1 時間)。"""
+    panel = mc_config.default_line_panel()
+    panel["x_dim"] = "time"
+    panel["selection"] = {"level": 500.0, "lat": 35.0, "lon": 140.0}
+    panel["title"] = "time series with time tick intervals"
+    panel["axis"].update({"x_label": "time", "y_label": "t [K]", "time_axis_format": "%d %HZ",
+                          "x_time_ticks": {"unit": "hour", "step": 6,
+                                           "minor_unit": "hour", "minor_step": 1}})
+    panel["axis"]["grid"].update({"show_x": True, "minor": True, "width": 0.3, "linestyle": "-"})
+    layer = mc_config.default_line_layer("ds0", "t")
+    layer["style"].update({"color": "tab:red", "linewidth": 2.0, "label": "T"})
+    panel["layers"] = [layer]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _vsection_pcolormesh_log_config():
+    """鉛直断面を pcolormesh + 対数の気圧軸で描く (格子の縁を対数空間で作る
+    pcolormesh_edges + shading='flat' の経路。関数本体がスクリプトに埋め込まれる)。"""
+    panel = mc_config.default_section_panel()
+    panel["x_dim"] = "lon"
+    panel["y_dim"] = "level"
+    panel["selection"] = {"time": "2024-01-01T06:00:00", "lat": 35.0}
+    panel["axis"].update({"invert_y": True, "log_y": True,
+                          "y_label": "pressure [hPa]"})
+    panel["title"] = "pcolormesh on a log pressure axis"
+    fill = mc_config.default_fill_layer("ds0", "t")
+    fill["style"].update({"method": "pcolormesh", "cmap": "viridis",
+                          "vmin": 210.0, "vmax": 300.0, "levels": 10})
+    panel["layers"] = [fill]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _time_height_pcolormesh_log_config():
+    """時間–高度断面を pcolormesh (zero_white) + 対数軸で描く (時間軸の縁 = datetime64 の
+    中点、対数軸の縁 = 幾何平均。zero_white 側の分岐も shading='flat' になること)。"""
+    panel = mc_config.default_section_panel()
+    panel["x_dim"] = "time"
+    panel["y_dim"] = "level"
+    panel["selection"] = {"lat": 35.0, "lon": 140.0}
+    panel["axis"].update({"invert_y": True, "log_y": True, "y_label": "pressure [hPa]",
+                          "time_axis_format": "%m/%d"})
+    panel["title"] = "time-height pcolormesh on a log axis"
+    fill = mc_config.default_fill_layer("ds0", "u")
+    fill["style"].update({"method": "pcolormesh", "cmap": "RdBu_r", "zero_white": True,
+                          "vmin": -30.0, "vmax": 30.0, "levels": 13})
+    panel["layers"] = [fill]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
 def _time_height_avg_config():
     """時間–高度断面で緯度帯 [20, 50] と経度帯 [120, 180] の両方を範囲平均。"""
     panel = mc_config.default_section_panel()
@@ -510,6 +651,31 @@ def _contour_hide_levels_config():
         "emphasis": {"levels": [4860.0, 4980.0], "linewidth": 0.0,
                      "color": None}})
     panel["layers"] = [contour]
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    return cfg
+
+
+def _contour_emphasis_labels_config():
+    """強調の「対象レベルの等値線ラベル」(label_mode): z は等値線ラベル off のまま対象レベル
+    だけにラベル ("on"、文字サイズ・書式は強調の枠の入力)、t は等値線ラベル on のまま
+    対象レベルにはラベルを付けない ("off")。"""
+    panel = mc_config.default_panel()
+    panel["selection"] = {"time": "2024-01-01T00:00:00", "level": 500.0}
+    panel["title"] = "emphasis label modes"
+    z = mc_config.default_contour_layer("ds0", "z")
+    z["style"].update({
+        "vmin": 4800.0, "vmax": 6000.0, "interval": 60.0, "color": "black",
+        "labels": {"show": False, "fontsize": 9, "fmt": "%.0f"},
+        "emphasis": {"levels": [4860.0, 5400.0], "linewidth": 2.8,
+                     "color": "#d00000", "label_mode": "on"}})
+    tc = mc_config.default_contour_layer("ds0", "t")
+    tc["style"].update({
+        "vmin": 230.0, "vmax": 300.0, "interval": 5.0, "color": "#1f77b4",
+        "labels": {"show": True, "fontsize": 7, "fmt": "%.0f"},
+        "emphasis": {"levels": [250.0, 270.0], "linewidth": 2.0,
+                     "color": None, "label_mode": "off"}})
+    panel["layers"] = [z, tc]
     cfg = mc_config.default_figure_config()
     cfg["panels"] = [panel]
     return cfg
@@ -1080,6 +1246,8 @@ def _line_1d_minor_and_per_axis_grid_config():
     panel["axis"]["show_y_minor_ticks"] = False
     panel["axis"]["grid"]["show_x"] = False
     panel["axis"]["grid"]["show_y"] = True
+    # grid.minor は y の補助目盛が無いので何も足さない (x の補助目盛には目盛線 off)
+    panel["axis"]["grid"]["minor"] = True
     panel["axis"]["grid"]["color"] = "#cccccc"
     panel["axis"]["grid"]["linestyle"] = "--"
     panel["axis"]["grid"]["width"] = 0.7
@@ -3564,10 +3732,12 @@ def _maskout_var_config():
     _simple_config, _rich_config, _land_foreground_config, _texts_config,
     _robinson_config, _equal_earth_config, _npolar_config, _npolar_sector_config,
     _orthographic_config, _ortho_contour_only_config, _neg_contour_config,
-    _contour_emphasis_config, _contour_hide_levels_config, _contour_single_level_config,
+    _contour_emphasis_config, _contour_hide_levels_config, _contour_emphasis_labels_config,
+    _contour_single_level_config,
     _vsection_contour_emphasis_cmap_config,
     _cmap_contour_config, _value_transform_config, _pcolormesh_fill_config,
     _maskout_map_config, _vsection_maskout_config, _maskout_var_config,
+    _vsection_pcolormesh_log_config, _time_height_pcolormesh_log_config,
     _stream_map_config, _stream_map_single_color_config, _vsection_stream_config,
     _map_scatter_grid_config,
     _pcolormesh_auto_range_config, _fill_custom_levels_config,
@@ -3576,6 +3746,8 @@ def _maskout_var_config():
     _vsection_config, _vsection_lon_avg_config,
     _vsection_lon_wraparound_avg_config, _vsection_lat_weighted_avg_config,
     _hovmoller_config, _time_height_config,
+    _time_height_xlim_config, _hovmoller_ylim_config,
+    _time_height_time_ticks_config, _hovmoller_time_ticks_config, _line_1d_time_ticks_config,
     _time_height_avg_config, _hovmoller_lat_avg_config, _hovmoller_lon_avg_config,
     _line_1d_time_config, _line_1d_time_area_avg_config,
     _line_1d_lon_profile_lat_avg_config, _line_1d_time_lon_wrap_avg_config,
@@ -3620,11 +3792,13 @@ def _maskout_var_config():
 ], ids=["simple", "rich-layers", "land-foreground", "texts",
         "robinson", "equal-earth", "npolar", "npolar-sector", "orthographic",
         "ortho-contour-only", "neg-contour",
-        "contour-emphasis", "contour-hide-levels", "contour-single-level",
+        "contour-emphasis", "contour-hide-levels", "contour-emphasis-labels",
+        "contour-single-level",
         "vsection-contour-emphasis-cmap",
         "cmap-contour", "value-transform",
         "pcolormesh-fill",
         "maskout-map", "vsection-maskout", "maskout-var",
+        "vsection-pcolormesh-log", "time-height-pcolormesh-log",
         "stream-map", "stream-map-single", "vsection-stream",
         "map-scatter-grid",
         "pcolormesh-auto-range", "fill-custom-levels",
@@ -3633,6 +3807,8 @@ def _maskout_var_config():
         "vsection", "vsection-lon-avg",
         "vsection-lon-wrap-avg", "vsection-lat-weighted-avg",
         "hovmoller", "time-height",
+        "time-height-xlim", "hovmoller-ylim",
+        "time-height-time-ticks", "hovmoller-time-ticks", "line-1d-time-ticks",
         "time-height-avg", "hovmoller-lat-wavg", "hovmoller-lon-avg",
         "line-1d-time", "line-1d-time-area-avg",
         "line-1d-lon-profile-lat-avg", "line-1d-time-lon-wrap-avg",

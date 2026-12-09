@@ -170,6 +170,14 @@ def _axis_text_defaults() -> dict:
         # positions と同じ長さの list[str] のときだけ適用される
         "x_tick_labels": None,
         "y_tick_labels": None,
+        # 日時軸の目盛間隔 (2026-12-09)。unit: None = 自動 (AutoDateLocator) / "year" / "month" /
+        # "day" / "hour" / "minute"、step = 単位の数 (年は YearLocator(base)、他は周期の先頭から
+        # step ごと = bymonth / bymonthday / byhour / byminute の range。AutoDateLocator と同じ)。
+        # minor_unit / minor_step は補助目盛 (None = 無し。show_*_minor_ticks の AutoMinorLocator
+        # より優先)。日時型の軸 (断面の時刻軸、1 次元プロットの時刻軸) にだけ効く
+        # (render.time_tick_plan)。数値軸には x_tick_interval を使う
+        "x_time_ticks": {"unit": None, "step": 1, "minor_unit": None, "minor_step": 1},
+        "y_time_ticks": {"unit": None, "step": 1, "minor_unit": None, "minor_step": 1},
         # 補助目盛 (minor tick) の表示。AutoMinorLocator を当てる
         "show_x_minor_ticks": False,
         "show_y_minor_ticks": False,
@@ -179,9 +187,13 @@ def _axis_text_defaults() -> dict:
 
 
 def _grid_defaults() -> dict:
-    """目盛線 (grid)。x軸/y軸を独立に ON/OFF できる。"""
+    """目盛線 (grid)。x軸/y軸を独立に ON/OFF できる。
+
+    minor: True で補助目盛の位置にも同じ色・太さ・線種の目盛線を引く (matplotlib の which="both")。
+    補助目盛の locator がある軸 (show_*_minor_ticks か時間軸の *_time_ticks.minor_unit) にだけ出る (2026-12-09)。
+    """
     return {"show_x": False, "show_y": False,
-            "color": "gray", "width": 0.5, "linestyle": ":"}
+            "color": "gray", "width": 0.5, "linestyle": ":", "minor": False}
 
 
 def _xy_axis_defaults() -> dict:
@@ -189,8 +201,8 @@ def _xy_axis_defaults() -> dict:
     return {
         "x_label": None,          # None = ラベルなし (UI側でデフォルト文字列を入れる)
         "y_label": None,
-        "x_lim": None,            # (min, max) or None (自動)
-        "y_lim": None,
+        "x_lim": None,            # (min, max) or None (自動)。断面 (section_2d) では軸の両端だけ
+        "y_lim": None,            # (データの切り出しは ranges)、時間軸は ISO 文字列の 2 値
         "log_x": False,           # 横軸を対数軸 (時間軸では未対応)
         "log_y": False,
         "invert_x": False,
@@ -328,6 +340,13 @@ def default_section_panel() -> dict:
             # 時間軸の strftime 書式 (例: "%Y", "%Y-%m", "%m/%d")。None で matplotlib 既定。
             # 時間軸が x/y のどちらかに来ているときだけ適用される
             "time_axis_format": None,
+            # 軸の両端の手動指定 (2026-12-09)。断面ではデータの切り出しは ranges が受け持ち、
+            # ここは軸の範囲だけ (データの外まで延ばした期間・層は空白のまま残る)。
+            # 時間軸は ISO 文字列の 2 値、数値軸は数値の 2 値。小さい順に並べ替え、
+            # invert_x / invert_y で向きを決める (render.section_axis_limits)。
+            # UI にあるのは時間軸 (「時間軸の範囲を手動指定」) だけ
+            "x_lim": None,
+            "y_lim": None,
             "x_label": None,          # None = ラベルなし (UI側でデフォルト文字列を入れる)
             "y_label": None,
             **_axis_text_defaults(),
@@ -1363,8 +1382,12 @@ def default_contour_layer(dataset_id: str, variable: str) -> dict:
             # 指定レベルの強調・非表示: そのレベルの線だけ太さ・色を変える (0 線の強調、
             # または linewidth=0 で特定レベルを非表示にする等)。
             # levels = 対象レベル値のリスト (値変換後の値。描画レベルに含まれる値だけ効く)。
-            # linewidth / color は None で「変えない」(片方だけ指定も可)。linewidth=0 で非表示
-            "emphasis": {"levels": None, "linewidth": None, "color": None},
+            # linewidth / color は None で「変えない」(片方だけ指定も可)。linewidth=0 で非表示。
+            # label_mode = 対象レベルの等値線ラベル: "inherit" (labels.show に従う、従来どおり) /
+            # "on" (labels.show が off でも対象レベルには付ける) / "off" (on でも付けない)。
+            # labels.show とは独立。太さ 0 (非表示) のレベルにはどの値でも付かない。旧設定には
+            # キー自体が無く "inherit" として扱う (render.contour_label_plan)
+            "emphasis": {"levels": None, "linewidth": None, "color": None, "label_mode": "inherit"},
             "labels": {"show": True, "fontsize": 8, "fmt": "%g"},
         },
     }

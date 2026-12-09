@@ -48,7 +48,11 @@ from .render import (
     scatter_marker_kwargs,
     drop_inverting_contour_rings,
     inversion_guard_needed,
+    contour_label_plan,
+    contour_labels_enabled,
     RenderError,
+    section_axis_limits,
+    time_tick_plan,
     maskout_var_config,
     canon_lon_range_for_averaging,
     check_lon_range_covered,
@@ -143,6 +147,8 @@ from .render import (
     TERRAIN_ZORDER,
     ground_pressure_from_height,
     draw_section_terrain,
+    pcolormesh_edges,
+    pcolormesh_log_axes,
     great_circle_points,
     grid_fractional_indices,
     grid_fractional_indices_1d,
@@ -218,10 +224,11 @@ def _assemble_script(gen: "_ScriptBuilder", figure_config: dict,
                    if gen.needs_inversion_guard else [])
     guard_lines += ([inspect.getsource(align_twin_ylim), ""]
                     if gen.needs_twin_align else [])
-    # 経路断面の関数群も render の本体をそのまま埋め込む (1 対 1、numpy / xarray だけで動く)
+    # 経路断面の関数群と pcolormesh の縁 (対数軸) も render の本体をそのまま埋め込む
+    # (1 対 1、numpy / xarray だけで動く)
     for fn in (great_circle_points, grid_fractional_indices, grid_fractional_indices_1d,
                sample_bilinear, lonlat_tick_label, ground_pressure_from_height,
-               draw_section_terrain):
+               draw_section_terrain, pcolormesh_edges):
         if fn.__name__ in gen.section_path_funcs:
             guard_lines += [inspect.getsource(fn), ""]
 
@@ -827,20 +834,18 @@ def _contour_emphasis_lines(cs_name: str, style: dict) -> list[str]:
 
 
 def _contour_label_levels_lines(cs_name: str, style: dict) -> tuple[list[str], str]:
-    """clabel の levels 引数 (非表示レベルのラベル除外) の行と引数文字列を返す。
+    """clabel の levels 引数 (対象レベルだけ / 対象レベル以外) の行と引数文字列を返す。
 
-    render.contour_label_levels と1対1対応。emphasis の太さ 0 (非表示) が
-    無ければ ([], "") — 従来どおり levels 引数なしの clabel になる。
+    render.contour_label_levels と1対1対応 (判定は render.contour_label_plan)。対象レベルにも
+    他のレベルにも付けるなら ([], "") — 従来どおり levels 引数なしの clabel になる。
     """
-    emp = style.get("emphasis") or {}
-    targets = emp.get("levels")
-    lw = emp.get("linewidth")
-    if not targets or lw is None or float(lw) != 0.0:
+    on_targets, on_others, targets = contour_label_plan(style)
+    if targets is None or (on_targets and on_others):
         return [], ""
-    targets = [float(v) for v in targets]
+    cond = "" if on_targets else "not "
     lines = [
         f"_lbl_lv = [float(lev) for lev in {cs_name}.levels",
-        f"           if not any(abs(float(lev) - t) <= 1e-09 "
+        f"           if {cond}any(abs(float(lev) - t) <= 1e-09 "
         f"for t in {targets!r})]",
     ]
     return lines, "_lbl_lv, "
@@ -986,10 +991,11 @@ class _ScriptBuilder:
         cfg2 = secondary_axis_cfg(axis_cfg)
         grid = cfg2["grid"]
         if grid.get("show_y"):
-            body.append(
-                f"ax2.grid(axis='y', color={grid.get('color', 'gray')!r}, "
-                f"linewidth={grid.get('width', 0.5)!r}, "
-                f"linestyle={grid.get('linestyle', ':')!r})")
+            style = (f"color={grid.get('color', 'gray')!r}, linewidth={grid.get('width', 0.5)!r}, "
+                     f"linestyle={grid.get('linestyle', ':')!r}")
+            body.append(f"ax2.grid(axis='y', {style})")
+            if grid.get("minor"):
+                body.append(f"ax2.grid(True, which='minor', axis='y', {style})")
         if cfg2.get("show_y_minor_ticks"):
             self.needs_mticker = True
             body.append("ax2.yaxis.set_minor_locator(mticker.AutoMinorLocator())")
@@ -1003,7 +1009,7 @@ class _ScriptBuilder:
         if cfg2.get("log_y"):
             self.needs_mticker = True
             body.append("ax2.set_yscale('log')")
-            body.append("ax2.yaxis.set_major_formatter(mticker.ScalarFormatter())")
+            body.append("ax2.yaxis.set_major_formatter(mticker.FormatStrFormatter('%g'))")
             body.append("ax2.yaxis.set_minor_formatter(mticker.NullFormatter())")
         # 縦軸の左右入れ替え: 第2軸 → 左 (第1軸 → 右は _tick_settings_lines)
         if axis_cfg.get("swap_y_sides"):
@@ -1733,11 +1739,14 @@ class _ScriptBuilder:
             self._map_cbars.append((cbar, cbar_cfg))
 
     def _fill_call_lines(self, cf: str, da: str, xname: str, yname: str,
-                         style: dict, tail: list[str]) -> None:
+                         style: dict, tail: list[str],
+                         axis_cfg: dict | None = None) -> None:
         """塗りつぶしの呼び出し行。render._fill_artist と1対1対応。
 
         tail は閉じ括弧の直前に入れる行 (地図の transform=ccrs.PlateCarree())。
         alpha 1.0 (既定) は行ごと出さない (render.fill_alpha と1対1対応)。
+        axis_cfg (断面図) に対数軸があれば pcolormesh の縁を pcolormesh_edges で
+        明示し shading='flat' で描く (関数本体は冒頭に埋め込む)。
         """
         cmap = resolve_cmap(style.get("cmap", "viridis"), style.get("reverse_cmap", False))
         _al = fill_alpha(style)
@@ -1746,6 +1755,16 @@ class _ScriptBuilder:
         extend = style.get("extend", "both")
         if style.get("method", "contourf") == "pcolormesh":
             self.needs_mcolors = True
+            shading = "auto"
+            log_x, log_y = pcolormesh_log_axes(axis_cfg)
+            if log_x or log_y:
+                self.section_path_funcs.add("pcolormesh_edges")
+                self.needs_numpy = True
+                flags = ", ".join(f"{k}=True" for k, on in (("log_x", log_x), ("log_y", log_y)) if on)
+                self.body.append(
+                    f"_xe, _ye = pcolormesh_edges({da}[{xname!r}], {da}[{yname!r}], {flags})")
+                coords = f"    _xe, _ye, {da},"
+                shading = "flat"
             if style.get("zero_white"):
                 self._zero_white_lines(style,
                                        self._pcolormesh_levels_expr(style, da),
@@ -1753,7 +1772,7 @@ class _ScriptBuilder:
                 self.body += [
                     f"{cf} = ax.pcolormesh(",
                     coords,
-                    "    cmap=_zwcm, norm=_zwnorm, shading='auto',",
+                    f"    cmap=_zwcm, norm=_zwnorm, shading={shading!r},",
                     *alpha_ln,
                     *tail,
                     ")",
@@ -1766,7 +1785,7 @@ class _ScriptBuilder:
                     f"extend={extend!r})",
                     f"{cf} = ax.pcolormesh(",
                     coords,
-                    "    cmap=_cm, norm=_norm, shading='auto',",
+                    f"    cmap=_cm, norm=_norm, shading={shading!r},",
                     *alpha_ln,
                     *tail,
                     ")",
@@ -1833,7 +1852,7 @@ class _ScriptBuilder:
             self.body.append(neg_line)
         self.body += _contour_emphasis_lines(cs, style)
         labels_cfg = style.get("labels", {})
-        if labels_cfg.get("show"):
+        if contour_labels_enabled(style):
             lbl_lines, lbl_arg = _contour_label_levels_lines(cs, style)
             self.body += lbl_lines
             call = (f"ax.clabel({cs}, {lbl_arg}"
@@ -2604,10 +2623,11 @@ class _ScriptBuilder:
         show_y = grid.get("show_y", fallback)
         if show_x or show_y:
             which = "both" if (show_x and show_y) else ("x" if show_x else "y")
-            self.body.append(
-                f"ax.grid(axis={which!r}, color={grid.get('color', 'gray')!r}, "
-                f"linewidth={grid.get('width', 0.5)!r}, "
-                f"linestyle={grid.get('linestyle', ':')!r})")
+            style = (f"color={grid.get('color', 'gray')!r}, linewidth={grid.get('width', 0.5)!r}, "
+                     f"linestyle={grid.get('linestyle', ':')!r}")
+            self.body.append(f"ax.grid(axis={which!r}, {style})")
+            if grid.get("minor"):
+                self.body.append(f"ax.grid(True, which='minor', axis={which!r}, {style})")
 
     def _minor_tick_lines(self, axis_cfg: dict) -> None:
         """補助目盛。render._apply_minor_ticks と1対1対応。"""
@@ -2618,17 +2638,17 @@ class _ScriptBuilder:
             self.needs_mticker = True
             self.body.append("ax.yaxis.set_minor_locator(mticker.AutoMinorLocator())")
 
-    def _log_scale_lines(self, axis_cfg: dict, *, scalar_formatter: bool,
+    def _log_scale_lines(self, axis_cfg: dict, *, plain_formatter: bool,
                          axes: str = "xy") -> None:
-        """対数軸。render._apply_log_scales と1対1対応。"""
+        """対数軸。render._apply_log_scales と1対1対応 ("%g" 表記の理由もそちら)。"""
         for a in axes:
             if not axis_cfg.get(f"log_{a}"):
                 continue
             self.body.append(f"ax.set_{a}scale('log')")
-            if scalar_formatter:
+            if plain_formatter:
                 self.needs_mticker = True
                 self.body.append(
-                    f"ax.{a}axis.set_major_formatter(mticker.ScalarFormatter())")
+                    f"ax.{a}axis.set_major_formatter(mticker.FormatStrFormatter('%g'))")
                 self.body.append(
                     f"ax.{a}axis.set_minor_formatter(mticker.NullFormatter())")
 
@@ -2657,6 +2677,44 @@ class _ScriptBuilder:
                 self.body.append(f"ax.set_xlim({tuple(axis_cfg['x_lim'])!r})")
             if axis_cfg.get("y_lim"):
                 self.body.append(f"ax.set_ylim({tuple(axis_cfg['y_lim'])!r})")
+
+    def _time_axis_tick_lines(self, axis_cfg: dict, which: str) -> None:
+        """日時軸の目盛間隔と書式。render._apply_time_axis_ticks / time_tick_plan と1対1対応。"""
+        plan = time_tick_plan(axis_cfg, which)
+        a = f"ax.{which}axis"
+
+        def call(spec):
+            name, kw = spec
+            return f"mdates.{name}({', '.join(f'{k}={v!r}' for k, v in kw.items())})"
+
+        if plan["major"]:
+            self.needs_mdates = True
+            self.body.append(f"_tloc = {call(plan['major'])}")
+            self.body.append(f"{a}.set_major_locator(_tloc)")
+            if not plan["format"]:
+                self.body.append(f"{a}.set_major_formatter(mdates.AutoDateFormatter(_tloc))")
+        if plan["format"]:
+            self.needs_mdates = True
+            self.body.append(f"{a}.set_major_formatter(mdates.DateFormatter({plan['format']!r}))")
+        if plan["minor"]:
+            self.needs_mdates = True
+            self.body.append(f"{a}.set_minor_locator({call(plan['minor'])})")
+
+    def _section_limit_lines(self, axis_cfg: dict) -> None:
+        """断面の軸の手動範囲。render._apply_section_limits / section_axis_limits と1対1対応
+        (時間軸の ISO 文字列は np.datetime64、反転の向きは render 側で解決済み)。"""
+        lims = section_axis_limits(axis_cfg)
+        for which in ("x", "y"):
+            if not lims[which]:
+                continue
+            exprs = []
+            for v in lims[which]:
+                if isinstance(v, np.datetime64):
+                    self.needs_numpy = True
+                    exprs.append(f"np.datetime64({str(v)!r})")
+                else:
+                    exprs.append(repr(float(v)))
+            self.body.append(f"ax.set_{which}lim({exprs[0]}, {exprs[1]})")
 
     def _legend_lines(self, legend_cfg: dict, use_ax2: bool = False) -> None:
         """凡例。render._draw_legend と1対1対応 (ax2 があれば両軸の handles を結合)。"""
@@ -2713,10 +2771,11 @@ class _ScriptBuilder:
         self._grid_lines(axis_cfg, legacy_show=True)
         self._minor_tick_lines(axis_cfg)
         self._axis_label_lines(axis_cfg, axis_cfg.get("x_label"), axis_cfg.get("y_label"))
-        self._log_scale_lines(axis_cfg, scalar_formatter=True, axes="y")
+        self._log_scale_lines(axis_cfg, plain_formatter=True, axes="y")
         # 目盛設定は対数軸の後 (明示指定した目盛位置を優先、render と同順)
         self._tick_settings_lines(axis_cfg)
         self._invert_limit_lines(axis_cfg, limits=False)
+        self._section_limit_lines(axis_cfg)
 
         # 地形マスク (render.section_terrain_ground / draw_section_terrain と 1 対 1)
         if terrain_enabled(panel):
@@ -2751,16 +2810,14 @@ class _ScriptBuilder:
             body.append("ax.xaxis.set_major_formatter(mticker.FuncFormatter("
                         f"lambda v, pos=None: lonlat_tick_label(v, {xv}, {lonv}, {latv})))")
 
-        fmt = axis_cfg.get("time_axis_format")
-        if fmt and panel.get("layers"):
+        # 時間軸 (時刻が x か y) の目盛間隔と書式 (render._render_section_2d と1対1)
+        if panel.get("layers"):
             ds = datasets[panel["layers"][0]["dataset_id"]]
             time_dim = detect_coord_roles(ds).get("time")
-            if time_dim == panel.get("x_dim"):
-                self.needs_mdates = True
-                body.append(f"ax.xaxis.set_major_formatter(mdates.DateFormatter({fmt!r}))")
-            elif time_dim == panel.get("y_dim"):
-                self.needs_mdates = True
-                body.append(f"ax.yaxis.set_major_formatter(mdates.DateFormatter({fmt!r}))")
+            if time_dim is not None and time_dim == panel.get("x_dim"):
+                self._time_axis_tick_lines(axis_cfg, "x")
+            elif time_dim is not None and time_dim == panel.get("y_dim"):
+                self._time_axis_tick_lines(axis_cfg, "y")
 
         self._frame_background_lines(panel)
         self._finish_panel_lines(panel)
@@ -2784,7 +2841,7 @@ class _ScriptBuilder:
                 raise NotImplementedError(f"Unsupported layer kind: {kind}")
         axis_cfg = panel.get("axis", {})
         self._grid_lines(axis_cfg)
-        self._log_scale_lines(axis_cfg, scalar_formatter=False)
+        self._log_scale_lines(axis_cfg, plain_formatter=False)
         self._minor_tick_lines(axis_cfg)
         self._axis_label_lines(axis_cfg, axis_cfg.get("x_label"), axis_cfg.get("y_label"))
         # 目盛設定は対数軸の後 (明示指定した目盛位置を優先、render と同順)
@@ -2918,7 +2975,7 @@ class _ScriptBuilder:
                 raise NotImplementedError(f"Unsupported layer kind: {kind}")
         axis_cfg = panel.get("axis", {})
         self._grid_lines(axis_cfg)
-        self._log_scale_lines(axis_cfg, scalar_formatter=False)
+        self._log_scale_lines(axis_cfg, plain_formatter=False)
         self._minor_tick_lines(axis_cfg)
         xlab, ylab = agg_axis_labels(panel, datasets)
         self._axis_label_lines(axis_cfg, xlab, ylab)
@@ -2993,7 +3050,7 @@ class _ScriptBuilder:
             body.append("ax2.yaxis.tick_left()")
             body.append("ax2.yaxis.set_label_position('left')")
         self._grid_lines(axis_cfg)
-        self._log_scale_lines(axis_cfg, scalar_formatter=False)
+        self._log_scale_lines(axis_cfg, plain_formatter=False)
         self._minor_tick_lines(axis_cfg)
         # 軸ラベルは自動フォールバック込みで生成時に確定 (render と同じ解決)
         xlab, ylab = dist_axis_labels(panel, datasets)
@@ -3488,7 +3545,7 @@ class _ScriptBuilder:
         self._minor_tick_lines(axis_cfg)
         label_base = self._axis_label_lines(axis_cfg, axis_cfg.get("x_label"),
                                             axis_cfg.get("y_label"))
-        self._log_scale_lines(axis_cfg, scalar_formatter=True)
+        self._log_scale_lines(axis_cfg, plain_formatter=True)
         # 目盛設定は対数軸の後 (明示指定した目盛位置を優先、render と同順)
         self._tick_settings_lines(axis_cfg)
         # 余白除去は invert / x_lim より前 (render.py と同順)
@@ -3509,13 +3566,12 @@ class _ScriptBuilder:
                 body.append("ax.set_ylim(_l1)")
                 body.append("ax2.set_ylim(_l2)")
 
-        fmt = axis_cfg.get("time_axis_format")
-        if fmt and panel.get("layers") and panel.get("x_dim"):
+        # 時間軸の目盛間隔と書式 (x_dim が time のとき。render と1対1)
+        if panel.get("layers") and panel.get("x_dim"):
             ds = datasets[panel["layers"][0]["dataset_id"]]
             time_dim = detect_coord_roles(ds).get("time")
             if time_dim and panel["x_dim"] == time_dim:
-                self.needs_mdates = True
-                body.append(f"ax.xaxis.set_major_formatter(mdates.DateFormatter({fmt!r}))")
+                self._time_axis_tick_lines(axis_cfg, "x")
 
         self._frame_background_lines(panel)
         if use_ax2:
@@ -4156,7 +4212,8 @@ class _ScriptBuilder:
         self._section_data_lines(da, panel, layer, layer["variable"], datasets)
         style = layer["style"]
         self._transform_and_mask_lines(da, panel, layer, datasets, section=True)
-        self._fill_call_lines(cf, da, panel["x_dim"], panel["y_dim"], style, [])
+        self._fill_call_lines(cf, da, panel["x_dim"], panel["y_dim"], style, [],
+                              axis_cfg=panel.get("axis"))
         self._colorbar_lines(cf, style.get("colorbar", {}))
         self.body.append("")
 

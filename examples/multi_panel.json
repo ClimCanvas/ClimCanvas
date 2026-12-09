@@ -1,6 +1,6 @@
 {
   "format": "climcanvas-handoff/1",
-  "created": "2026-12-08",
+  "created": "2026-12-09",
   "generator": {
     "name": "scripts/make_examples.py"
   },
@@ -265,6 +265,8 @@
           "x_lon_east_west": false,
           "x_lonlat_ticks": false,
           "time_axis_format": null,
+          "x_lim": null,
+          "y_lim": null,
           "x_label": null,
           "y_label": null,
           "label_fontsize": null,
@@ -285,6 +287,18 @@
           "y_tick_positions": null,
           "x_tick_labels": null,
           "y_tick_labels": null,
+          "x_time_ticks": {
+            "unit": null,
+            "step": 1,
+            "minor_unit": null,
+            "minor_step": 1
+          },
+          "y_time_ticks": {
+            "unit": null,
+            "step": 1,
+            "minor_unit": null,
+            "minor_step": 1
+          },
           "show_x_minor_ticks": false,
           "show_y_minor_ticks": false,
           "tick_width": null,
@@ -293,7 +307,8 @@
             "show_y": false,
             "color": "gray",
             "width": 0.5,
-            "linestyle": ":"
+            "linestyle": ":",
+            "minor": false
           }
         },
         "frame": {

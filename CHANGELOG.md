@@ -7,6 +7,44 @@ and of the generated scripts. Releases before 1.0 were internal development
 versions and are not listed, and changes to the project website (home page,
 manual, FAQ, gallery) are not listed either.
 
+## 1.08 — 2026-12-10
+
+### Added
+
+- Contour layers: under "Emphasize / hide specific levels", a new choice "Labels on the target
+  levels" decides, independently of "Show contour labels", whether the target levels get a
+  label: label them even when contour labels are off (for example only the zero line), leave
+  them unlabelled even when contour labels are on, or follow the setting (as before).
+- Time sections: a range slider for the axis other than time (height / pressure levels,
+  latitude or longitude), as vertical sections already had.
+- Sections with a date-time axis: "Set time-axis range manually" (under "Axis") sets the two
+  ends of the time axis independently of the data cut, so a panel can extend beyond the data
+  and leave the missing period blank, for example to give several rows of a long record the
+  same width per year. The reproduction script sets the same limits.
+- Date-time axes (sections with a time axis, 1-D plots on a time axis): under "Ticks", the
+  major tick interval can be set as a unit (year / month / day / hour / minute) times a count,
+  with an optional minor tick interval in the same form (on a time axis the "Show minor ticks"
+  checkbox is folded into that selector: none / auto / unit × count). Ticks are aligned to the start of the
+  unit's cycle (even years, January / April / July / October, 0 / 6 / 12 / 18 h), as the
+  automatic ticks are. The label format stays "Time axis format"; without one, the labels
+  follow the chosen unit.
+- Gridlines can also be drawn at minor ticks ("Gridlines at minor ticks too" under "Ticks"),
+  with the same color, width and line style as the major gridlines.
+
+### Fixed
+
+- "Edit all panels" mode: a change that alters the length of a list setting (for example
+  removing one entry from manually specified tick positions) is now applied to every panel,
+  not only to the one being edited.
+- On a logarithmic vertical axis (sections and 1-D plots) tick labels below 1 were printed as
+  "0"; they now read 0.1, 0.01 and so on. Labels at or above 1 are unchanged, except that a
+  trailing ".0" (as in "10.0") on an axis spanning a single decade is dropped.
+- A section filled with "pcolormesh" on a logarithmic pressure axis no longer stretches far
+  beyond the top level: the cell edges were linear midpoints between levels, which reach zero
+  (or negative pressure) near the top. On a logarithmic axis the cells are now bounded by the
+  geometric means of neighbouring levels, so every level sits in the middle of its cell. The
+  generated script does the same. Sections without a logarithmic axis are unchanged.
+
 ## 1.07.1 — 2026-12-08
 
 ### Fixed

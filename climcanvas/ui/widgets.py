@@ -204,6 +204,21 @@ def time_labels_and_values(values):
     return labels, vals
 
 
+def parse_time_text(text) -> str | None:
+    """時刻の入力文字列を ISO 文字列 (pd.Timestamp.isoformat) に正規化する。解釈できなければ None。
+
+    断面の「時間軸の範囲を手動指定」(panel_ui.axis_settings_ui) とハイドレータ
+    (hydrate._section_axis) の共用。データの時刻には丸めない (データの外の時刻も受け付ける)。
+    """
+    try:
+        ts = pd.Timestamp(str(text).strip())
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(ts):
+        return None
+    return ts.isoformat()
+
+
 def _nearest_index(values, target):
     """values (数値リスト) の中で target に最も近い要素の index。"""
     return min(range(len(values)), key=lambda i: abs(values[i] - target))

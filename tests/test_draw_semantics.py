@@ -357,6 +357,187 @@ def test_axis_log_y_on_section():
     assert fig.axes[0].get_yscale() == "log"
 
 
+def _time_section_ds() -> xr.Dataset:
+    """時間断面用 (time × level)。6 時間ごと 8 時刻 × 5 層。"""
+    time = np.datetime64("2024-01-01T00:00", "ns") + np.arange(8) * np.timedelta64(6, "h")
+    level = np.array([1000.0, 700.0, 500.0, 300.0, 100.0])
+    val = level[:, None] * 0.01 + np.arange(8)[None, :]
+    return xr.Dataset(
+        {"s": (("level", "time"), val)},
+        coords={"time": ("time", time),
+                "level": ("level", level, {"units": "hPa"})})
+
+
+def test_section_time_axis_manual_limits_and_level_range():
+    """断面の axis.x_lim / y_lim (時間軸は ISO 文字列) は、データの切り出し (ranges) とは独立に
+    軸の両端を決める。データの外まで延ばせること、反転した軸では向きが保たれること、
+    ranges のレベル範囲がデータの切り出しに効くことを数値で確認する (2026-12-09)。"""
+    import matplotlib.dates as mdates
+    _use(_time_section_ds())
+    # 時間–高度: x = 時間。x_lim をデータの開始 (01T00) より 12 時間前から
+    panel = mc_config.default_section_panel()
+    panel["x_dim"], panel["y_dim"] = "time", "level"
+    panel["selection"] = {}
+    panel["ranges"] = {"level": [700.0, 300.0]}
+    panel["axis"].update({"invert_y": True,
+                          "x_lim": ["2023-12-31T12:00:00", "2024-01-02T06:00:00"]})
+    fill = mc_config.default_fill_layer("ds0", "s")
+    fill["style"]["method"] = "pcolormesh"
+    panel["layers"] = [fill]
+    fig = _render(panel)
+    ax = fig.axes[0]
+    np.testing.assert_allclose(
+        ax.get_xlim(),
+        mdates.date2num([np.datetime64("2023-12-31T12:00:00"), np.datetime64("2024-01-02T06:00:00")]))
+    ylim = ax.get_ylim()
+    assert ylim[0] > ylim[1], "invert_y が反映されていない"
+    # ranges のレベル範囲: 描いた格子は 700〜300 hPa の 3 層だけ
+    qm = [a for a in ax.collections if isinstance(a, QuadMesh)][0]
+    assert qm.get_array().size == 3 * 8
+    # Hovmöller (時間が縦軸・反転): y_lim を ISO で与えても、反転の向き (下向き) が保たれる
+    panel2 = mc_config.default_section_panel()
+    panel2["x_dim"], panel2["y_dim"] = "level", "time"
+    panel2["selection"] = {}
+    panel2["axis"].update({"invert_y": True,
+                           "y_lim": ["2024-01-01T00:00:00", "2024-01-03T00:00:00"]})
+    fill2 = mc_config.default_fill_layer("ds0", "s")
+    panel2["layers"] = [fill2]
+    ax2 = _render(panel2).axes[0]
+    lo, hi = mdates.date2num([np.datetime64("2024-01-01T00:00:00"), np.datetime64("2024-01-03T00:00:00")])
+    np.testing.assert_allclose(ax2.get_ylim(), (hi, lo))
+
+
+def test_time_axis_tick_intervals_major_minor_and_formatter():
+    """日時軸の目盛間隔 (axis.x_time_ticks / y_time_ticks): 主目盛が単位 × 数の位置に、補助目盛がその単位に
+    置かれ、書式が無ければ新しい locator に結び付いた AutoDateFormatter、書式があれば DateFormatter になる。
+    断面 (x = 時刻) と 1 次元プロット (x = 時刻) が同じ経路を通る (2026-12-09)。"""
+    import matplotlib.dates as mdates
+    _use(_time_section_ds())
+    panel = mc_config.default_section_panel()
+    panel["x_dim"], panel["y_dim"] = "time", "level"
+    panel["selection"] = {}
+    panel["axis"].update({"invert_y": True,
+                          "x_time_ticks": {"unit": "hour", "step": 12,
+                                           "minor_unit": "hour", "minor_step": 6}})
+    # 目盛線は x の主目盛 + 補助目盛 (grid.minor)、y には無し
+    panel["axis"]["grid"].update({"show_x": True, "minor": True})
+    fill = mc_config.default_fill_layer("ds0", "s")
+    panel["layers"] = [fill]
+    ax = _render(panel).axes[0]
+    assert all(tk.gridline.get_visible() for tk in ax.xaxis.get_major_ticks())
+    assert all(tk.gridline.get_visible() for tk in ax.xaxis.get_minor_ticks())
+    assert not any(tk.gridline.get_visible() for tk in ax.yaxis.get_major_ticks())
+    lo, hi = ax.get_xlim()
+    major = [v for v in ax.get_xticks() if lo - 1e-9 <= v <= hi + 1e-9]
+    np.testing.assert_allclose(major, mdates.date2num(
+        [np.datetime64(f"2024-01-0{d}T{h:02d}:00") for d in (1, 2) for h in (0, 12)]))
+    # 補助 locator は 6 時間ごと (00・06・12・18 時)。get_minorticklocs() は主目盛と重なる位置を除くので
+    # 描かれるのは 06・18 時だけ
+    minor_all = [v for v in ax.xaxis.get_minor_locator()() if lo - 1e-9 <= v <= hi + 1e-9]
+    np.testing.assert_allclose(minor_all, mdates.date2num(
+        [np.datetime64("2024-01-01T00:00") + np.timedelta64(6 * k, "h") for k in range(8)]))
+    minor_drawn = [v for v in ax.xaxis.get_minorticklocs() if lo - 1e-9 <= v <= hi + 1e-9]
+    np.testing.assert_allclose(minor_drawn, mdates.date2num(
+        [np.datetime64(f"2024-01-0{d}T{h:02d}:00") for d in (1, 2) for h in (6, 18)]))
+    assert isinstance(ax.xaxis.get_major_formatter(), mdates.AutoDateFormatter)
+    # 1 次元プロット (x = 時刻): 1 日ごとの主目盛 + 書式
+    panel2 = mc_config.default_line_panel()
+    panel2["x_dim"] = "time"
+    panel2["selection"] = {"level": 500.0}
+    panel2["axis"].update({"time_axis_format": "%HZ", "x_time_ticks": {"unit": "day", "step": 1}})
+    panel2["layers"] = [mc_config.default_line_layer("ds0", "s")]
+    ax2 = _render(panel2).axes[0]
+    lo2, hi2 = ax2.get_xlim()
+    major2 = [v for v in ax2.get_xticks() if lo2 - 1e-9 <= v <= hi2 + 1e-9]
+    np.testing.assert_allclose(major2, mdates.date2num([np.datetime64("2024-01-01"), np.datetime64("2024-01-02")]))
+    assert isinstance(ax2.xaxis.get_major_formatter(), mdates.DateFormatter)
+    # 自動に落ちる指定 (未知の単位・0 以下の数) は locator を替えない
+    assert mc_render.time_tick_locator_spec("week", 1) is None
+    assert mc_render.time_tick_locator_spec("year", 0) is None
+    assert mc_render.time_tick_locator_spec("year", 2) == ("YearLocator", {"base": 2})
+    assert mc_render.time_tick_locator_spec("month", 3) == ("MonthLocator", {"bymonth": range(1, 13, 3)})
+    assert mc_render.time_tick_locator_spec("hour", 12) == ("HourLocator", {"byhour": range(0, 24, 12)})
+
+
+def test_axis_log_y_labels_below_one():
+    """対数軸の目盛ラベル: 1 未満の目盛が "0" にならず 0.1 / 0.01 と書かれること。
+
+    ScalarFormatter だと LogLocator が表示範囲外の 10^n も返すため桁数推定が
+    "%1.0f" に落ち、1000 hPa〜0.01 hPa の気圧軸で 10, 1, 0, 0 と表示された
+    (2026-12-08)。render ⇄ scriptgen が同じ誤りをしても画像一致は通るので、
+    ラベル文字列を直接検査し、生成スクリプトも同じフォーマッタを書くことを見る。
+    """
+    ds = _section_ds()
+    level = np.array([1000.0, 100.0, 10.0, 1.0, 0.1, 0.01])
+    val = level[:, None] * 0.01 + ds["lon"].values[None, :]
+    ds = xr.Dataset({"s": (("level", "lon"), val)},
+                    coords={"lon": ds["lon"], "level": ("level", level, {"units": "hPa"})})
+    _use(ds)
+    panel = _section_panel()
+    # contourf: 軸範囲 = 座標の範囲 (1000〜0.01)。pcolormesh は格子の縁 (線形の中点) が
+    # 1 桁ごとの座標では負になり、対数軸の範囲が崩れるので、この検査には使わない
+    panel["layers"][0]["style"]["method"] = "contourf"
+    panel["axis"].update({"log_y": True, "invert_y": True})
+    fig = _render(panel)
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    lo, hi = sorted(ax.get_ylim())
+    assert (lo, hi) == (0.01, 1000.0), (lo, hi)
+    labels = {float(t): lab.get_text()
+              for t, lab in zip(ax.get_yticks(), ax.get_yticklabels()) if lo <= t <= hi}
+    assert labels == {1000.0: "1000", 100.0: "100", 10.0: "10", 1.0: "1",
+                      0.1: "0.1", 0.01: "0.01"}, labels
+    # scriptgen も同じフォーマッタ (ルール 1)
+    from climcanvas.core import scriptgen as mc_scriptgen
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    src = mc_scriptgen.generate_script(cfg, _DATASETS, {"ds0": "dummy.nc"})
+    assert "ax.yaxis.set_major_formatter(mticker.FormatStrFormatter('%g'))" in src
+    assert "ScalarFormatter" not in src
+
+
+def test_pcolormesh_log_y_cell_edges_are_geometric():
+    """pcolormesh + 対数の気圧軸: 格子の縁が対数空間の中点 (幾何平均) で、両端も同じ比で
+    外挿されること。matplotlib の shading="auto" (線形の中点) だと 1 桁おきの座標では端の縁が
+    負になり、密な座標でも最上層の縁がほぼ 0 になって対数軸が 10^-18 hPa まで延びていた
+    (2026-12-08)。x (線形軸) の縁は nearest と同じ中点。対数軸でなければ従来の呼び出しのまま。
+    """
+    lon = np.arange(100.0, 190.0, 10.0)
+    level = np.array([1000.0, 100.0, 10.0, 1.0, 0.1, 0.01])
+    ds = xr.Dataset({"s": (("level", "lon"), level[:, None] * 0.01 + lon[None, :])},
+                    coords={"lon": ("lon", lon, {"units": "degrees_east"}),
+                            "level": ("level", level, {"units": "hPa"})})
+    _use(ds)
+    panel = _section_panel()
+    panel["layers"][0]["style"]["method"] = "pcolormesh"
+    panel["axis"].update({"log_y": True, "invert_y": True})
+    fig = _render(panel)
+    ax = fig.axes[0]
+    coords = np.asarray(_quadmesh(ax).get_coordinates())   # (ny+1, nx+1, 2)
+    y_edges, x_edges = coords[:, 0, 1], coords[0, :, 0]
+    r = np.sqrt(10.0)
+    np.testing.assert_allclose(y_edges, [1000.0 * r, 1000.0 / r, 100.0 / r, 10.0 / r,
+                                         1.0 / r, 0.1 / r, 0.01 / r])
+    np.testing.assert_allclose(x_edges, np.arange(95.0, 190.0, 10.0))
+    assert ax.get_yscale() == "log"
+    lo, hi = sorted(ax.get_ylim())
+    assert lo == pytest.approx(0.01 / r) and hi == pytest.approx(1000.0 * r)
+    # 対数軸でなければ matplotlib の shading="auto" (線形の中点、端は半歩の外挿) のまま
+    panel["axis"]["log_y"] = False
+    coords = np.asarray(_quadmesh(_render(panel).axes[0]).get_coordinates())
+    np.testing.assert_allclose(coords[:, 0, 1], [1450.0, 550.0, 55.0, 5.5, 0.55, 0.055, -0.035])
+    # scriptgen も同じ縁 (関数本体を埋め込み、shading='flat')、対数でなければ従来どおり
+    from climcanvas.core import scriptgen as mc_scriptgen
+    cfg = mc_config.default_figure_config()
+    cfg["panels"] = [panel]
+    assert "pcolormesh_edges" not in mc_scriptgen.generate_script(cfg, _DATASETS, {"ds0": "d.nc"})
+    panel["axis"]["log_y"] = True
+    src = mc_scriptgen.generate_script(cfg, _DATASETS, {"ds0": "d.nc"})
+    assert "def pcolormesh_edges(" in src
+    assert "_xe, _ye = pcolormesh_edges(da_fill['lon'], da_fill['level'], log_y=True)" in src
+    assert "shading='flat'" in src and "shading='auto'" not in src
+
+
 def _section_ds() -> xr.Dataset:
     """鉛直断面用 (lon × level)。値 = level*0.01 + lon。"""
     lon = np.arange(100.0, 190.0, 10.0)
@@ -2675,12 +2856,12 @@ def test_contour_hidden_level_labels_removed():
                 "lon": ("lon", lon, {"units": "degrees_east"})})
     _use(ds)
 
-    def label_texts(emphasis):
+    def label_texts(emphasis, show=True):
         panel = mc_config.default_panel()
         contour = mc_config.default_contour_layer("ds0", "f")
         contour["style"].update({
             "levels": [100.0, 200.0, 300.0, 400.0],
-            "labels": {"show": True, "fmt": "%g"},
+            "labels": {"show": show, "fmt": "%g"},
             "emphasis": emphasis})
         panel["layers"] = [contour]
         fig = _render(panel)
@@ -2698,6 +2879,24 @@ def test_contour_hidden_level_labels_removed():
     # 太さ 0 以外 (強調) ではラベルは全レベルに出たまま
     texts = label_texts({"levels": [200.0], "linewidth": 3.0, "color": None})
     assert {"100", "200", "300", "400"} <= set(texts)
+    # label_mode "off": 等値線ラベルが on でも対象レベルには付けない
+    texts = label_texts({"levels": [200.0], "linewidth": 3.0, "color": None,
+                         "label_mode": "off"})
+    assert "200" not in texts and {"100", "300", "400"} <= set(texts)
+    # label_mode "on": 等値線ラベルが off でも対象レベルだけに付ける ("inherit" なら何も付かない)
+    texts = label_texts({"levels": [200.0], "linewidth": 3.0, "color": None,
+                         "label_mode": "on"}, show=False)
+    assert set(texts) == {"200"}
+    texts = label_texts({"levels": [200.0], "linewidth": 3.0, "color": None,
+                         "label_mode": "inherit"}, show=False)
+    assert texts == []
+    # "on" でも太さ 0 (非表示) ならラベルは付かない (他のレベルは等値線ラベルの設定どおり)
+    texts = label_texts({"levels": [200.0], "linewidth": 0.0, "color": None,
+                         "label_mode": "on"}, show=False)
+    assert texts == []
+    texts = label_texts({"levels": [200.0], "linewidth": 0.0, "color": None,
+                         "label_mode": "on"})
+    assert "200" not in texts and {"100", "300", "400"} <= set(texts)
 
 
 # --- カラーバー: 目盛りとラベルの表示サイド (flip_ticks / label_opposite, 2026-08-25) ---

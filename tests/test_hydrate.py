@@ -78,7 +78,8 @@ def _kitchen_sink() -> dict:
         "vmin": 4200.0, "vmax": 5000.0, "levels": 9, "color": "#1f77b4", "linewidth": 1.4,
         "linestyle": "dashdot", "negative_linestyle": None,
         "labels": {"show": True, "fontsize": 6, "fmt": "%.0f"},
-        "emphasis": {"levels": [4600.0, 4800.0], "linewidth": 2.5, "color": "#d00000"}})
+        "emphasis": {"levels": [4600.0, 4800.0], "linewidth": 2.5, "color": "#d00000",
+                     "label_mode": "off"}})
     cont["style"]["maskout"]["above"] = 5100.0
     panel = C.default_panel()
     panel.update({"title": "Kitchen sink", "title_fontsize": 14, "title_loc": "left",
@@ -155,7 +156,9 @@ def _robinson() -> dict:
     cont["style"].update({
         "use_cmap": True, "cmap": "plasma", "reverse_cmap": True,
         "levels": [4300.0, 4500.0, 4700.0, 4900.0], "extend": "both", "linewidth": 0.8,
-        "labels": {"show": False, "fontsize": 8, "fmt": "%g"}})
+        # 等値線ラベル off + 対象レベルに「付ける」: 文字サイズ・書式は強調の枠の入力から写す
+        "labels": {"show": False, "fontsize": 9, "fmt": "%.1f"},
+        "emphasis": {"levels": [4700.0], "linewidth": 2.0, "color": None, "label_mode": "on"}})
     cont["style"]["colorbar"].update({"show": True, "label": "Z", "location": "right"})
     panel = C.default_panel()
     panel.update({"title": "Robinson", "selection": {"time": T0},
@@ -296,9 +299,12 @@ def _tsec_time_height() -> dict:
     cfg = C.default_figure_config()
     p = C.default_section_panel()
     p.update({"title": "Time-height", "x_dim": "time", "y_dim": "level",
-              "ranges": {"time": [T0, "2024-01-02T06:00:00"]}})
+              "ranges": {"time": [T0, "2024-01-02T06:00:00"], "level": [850.0, 300.0]}})
+    # 時間軸の手動範囲 (x_lim、ISO 文字列) はデータの開始より前まで延ばす (その期間は空白)
     p["axis"].update({"invert_y": True, "log_y": True, "time_axis_format": "%d %HZ", "x_tick_rotation": 45.0,
-                      "y_tick_positions": [1000.0, 500.0, 200.0]})
+                      "y_tick_positions": [1000.0, 500.0, 200.0],
+                      "x_lim": ["2023-12-31T12:00:00", "2024-01-02T06:00:00"],
+                      "x_time_ticks": {"unit": "hour", "step": 12, "minor_unit": "hour", "minor_step": 6}})
     p["background"]["spans"] = [{"orientation": "x", "lo": "2024-01-01T12:00:00", "hi": "2024-01-02T00:00:00",
                                  "color": "#ffd7d7", "alpha": 0.3}]
     p["background"]["reflines"] = [
@@ -322,10 +328,15 @@ def _tsec_time_lon() -> dict:
     cos(lat) 重み付きの範囲平均。"""
     cfg = C.default_figure_config()
     p = C.default_section_panel()
-    p.update({"title": "Hovmoller", "x_dim": "lon", "y_dim": "time"})
+    p.update({"title": "Hovmoller", "x_dim": "lon", "y_dim": "time", "ranges": {"lon": [60.0, 300.0]}})
+    # 時間軸 (縦・反転) の手動範囲 (y_lim) はデータの終わりの後まで延ばす
     p["axis"].update({"invert_y": True, "x_lon_east_west": True, "time_axis_format": "%Y-%m-%d",
-                      "x_tick_positions": [0.0, 90.0, 180.0, 270.0], "x_tick_labels": ["0", "90E", "180", "90W"]})
-    p["axis"]["grid"].update({"show_x": True, "show_y": True})
+                      "x_tick_positions": [0.0, 90.0, 180.0, 270.0], "x_tick_labels": ["0", "90E", "180", "90W"],
+                      "y_lim": [T0, "2024-01-03T12:00:00"],
+                      # 補助目盛の単位なし + show_y_minor_ticks → 画面の「補助目盛」は「自動」
+                      "show_y_minor_ticks": True,
+                      "y_time_ticks": {"unit": "day", "step": 1, "minor_unit": None, "minor_step": 1}})
+    p["axis"]["grid"].update({"show_x": True, "show_y": True, "minor": True})
     fill = C.default_fill_layer("ds0", "precip")
     fill["averages"] = {"lat": {"op": "weighted_mean", "range": [-10.0, 10.0]}}
     fill["style"].update({"cmap": "Blues", "levels": 11, "extend": "max"})
@@ -499,8 +510,12 @@ def _line_time_series() -> dict:
                       "y_tick_interval": 10.0, "show_y_minor_ticks": True,
                       "y2_label": "U [m/s]", "y2_lim": [-10.0, 40.0], "show_y2_ticklabels": True,
                       "y2_tick_positions": [0.0, 10.0, 20.0, 30.0], "y2_tick_labels": ["0", "10", "20", "30"],
-                      "show_y2_minor_ticks": True})
-    p["axis"]["grid"].update({"show_y": True, "show_y2": True, "color": "#1f77b4", "width": 0.8, "linestyle": "--"})
+                      "show_y2_minor_ticks": True,
+                      # 単位の補助目盛と show_x_minor_ticks の両方 → 単位が勝ち、checkbox 側は False に正規化される
+                      "show_x_minor_ticks": True,
+                      "x_time_ticks": {"unit": "hour", "step": 6, "minor_unit": "hour", "minor_step": 1}})
+    p["axis"]["grid"].update({"show_y": True, "show_y2": True, "color": "#1f77b4", "width": 0.8, "linestyle": "--",
+                              "minor": True})
     p["legend"].update({"loc": "upper right", "fontsize": 9})
     p["frame"].update({"show_top": False, "width": 1.2, "color": "#333333"})
     p["background"].update({

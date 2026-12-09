@@ -316,6 +316,12 @@ def test_vsection_axis_widgets_map_to_config(sample_path):
     assert axis["x_lon_east_west"] is True
     assert axis["grid"]["show_x"] is True
     assert axis["grid"]["show_y"] is False
+    assert axis["grid"]["minor"] is False
+    # 目盛線が on のときだけ出る「補助目盛にも目盛線を引く」
+    at.checkbox(key="gridminor_vsec0").set_value(True)
+    at.run()
+    assert not at.exception
+    assert at.session_state["panel_cfg_0"]["axis"]["grid"]["minor"] is True
 
 
 # モードごとの「既定値から動かす widget」と、復元後に確認する設定値。
@@ -341,10 +347,21 @@ _ROUNDTRIP_MODES = {
     },
     "tsec": {
         "plot_type": "section_2d",
+        # レベル範囲の select_slider と「時間軸の範囲を手動指定」(開始・終了の既定 = 先頭・末尾の
+        # 時刻ラベル) も往復させる (2026-12-09)
         "tweaks": [("checkbox", "gridy_tsec0", True),
-                    ("text_input", "title_tsec0", "ROUNDTRIP")],
+                    ("text_input", "title_tsec0", "ROUNDTRIP"),
+                    ("select_slider", "tsec_levrange_tsec0", (850.0, 300.0)),
+                    ("checkbox", "tlim_manual_tsec0", True),
+                    ("selectbox", "xttick_unit_tsec0", "hour"),
+                    # 時間軸の補助目盛「自動」= show_x_minor_ticks (checkbox は時間軸に無い)
+                    ("selectbox", "xtminor_unit_tsec0", "auto")],
         "checks": [(("axis", "grid", "show_y"), True),
-                    (("title",), "ROUNDTRIP")],
+                    (("title",), "ROUNDTRIP"),
+                    (("ranges", "level"), [850.0, 300.0]),
+                    (("axis", "x_lim"), ["2024-01-01T00:00:00", "2024-01-02T18:00:00"]),
+                    (("axis", "x_time_ticks"), {"unit": "hour", "step": 1, "minor_unit": None, "minor_step": 1}),
+                    (("axis", "show_x_minor_ticks"), True)],
     },
     "line": {
         "plot_type": "line_1d",
@@ -534,6 +551,40 @@ def test_maskout_by_variable_maps_to_config(sample_path):
     assert mo["variable"] == "u"
     assert mo["var_below"] == 3.0
     assert mo["var_above"] is None
+
+
+def test_contour_emphasis_label_mode_maps_to_config(sample_path):
+    """等値線の「指定レベルの強調・非表示」の「対象レベルの等値線ラベル」が
+    style.emphasis.label_mode に反映されること (強調 off では既定の all)。"""
+    at = _load_app(sample_path)
+    at.selectbox(key="addkind_map0_ja").set_value("contour")
+    at.run()
+    _button(at, "add_map0").set_value(True)
+    at.run()
+    assert not at.exception
+    emp = at.session_state["panel_cfg_0"]["layers"][1]["style"]["emphasis"]
+    assert emp == {"levels": None, "linewidth": None, "color": None, "label_mode": "inherit"}
+    at.checkbox(key="cont_emp_on_map0_1").set_value(True)
+    at.run()
+    assert not at.exception
+    at.selectbox(key="cont_emp_lab_map0_1").set_value("off")
+    at.run()
+    assert not at.exception
+    style = at.session_state["panel_cfg_0"]["layers"][1]["style"]
+    assert style["emphasis"]["label_mode"] == "off"
+    assert style["emphasis"]["levels"] == [0.0]
+    # 等値線ラベル off + 「付ける」: 文字サイズ・書式の入力が強調の枠に出て labels に入る
+    at.checkbox(key="cont_lab_map0_1").set_value(False)
+    at.selectbox(key="cont_emp_lab_map0_1").set_value("on")
+    at.run()
+    assert not at.exception
+    at.number_input(key="cont_emp_labfs_map0_1").set_value(12)
+    at.text_input(key="cont_emp_fmt_map0_1").set_value("%.1f")
+    at.run()
+    assert not at.exception
+    style = at.session_state["panel_cfg_0"]["layers"][1]["style"]
+    assert style["labels"] == {"show": False, "fontsize": 12, "fmt": "%.1f"}
+    assert style["emphasis"]["label_mode"] == "on"
 
 
 def test_string_dim_coordinate_does_not_crash_layer_picker(tmp_path):
@@ -944,6 +995,32 @@ def test_vector_legacy_scale_migrates_to_percent(sample_path):
     assert at.session_state["vec_refpct_map0_0"] == pytest.approx(4.0)
     style = at.session_state["panel_cfg_0"]["layers"][0]["style"]
     assert style["scale"] == pytest.approx(250.0)
+
+
+def test_time_axis_minor_tick_checkbox_migrates_to_auto(sample_path):
+    """時間断面 (時刻が x): 統合前 (〜2026-12-09) のセッションで「x軸に補助目盛を表示」だけが真なら、
+    時間軸の「補助目盛」selectbox が「自動」で始まり、show_x_minor_ticks が真のまま引き継がれる。
+    checkbox は時間軸の側には出ず、数値軸 (y) の側だけ残る。"""
+    at = _load_app(sample_path)
+    # 旧セッション復元を模す: tsec の widget が作られる前に checkbox の状態だけが真で入っている
+    # (AppTest では widget 作成後の key を del できないので、モード切替の前に入れる)
+    at.session_state["xminor_tsec0"] = True
+    at.selectbox(key="plot_mode_0").set_value("tsec")
+    at.run()
+    assert not at.exception
+    assert not any(c.key == "xminor_tsec0" for c in at.get("checkbox"))
+    assert any(c.key == "yminor_tsec0" for c in at.get("checkbox"))
+    assert at.session_state["xtminor_unit_tsec0"] == "auto"
+    axis = at.session_state["panel_cfg_0"]["axis"]
+    assert axis["show_x_minor_ticks"] is True
+    assert axis["x_time_ticks"]["minor_unit"] is None
+    # 単位を選ぶと show_x_minor_ticks は偽になり、単位が勝つ
+    at.selectbox(key="xtminor_unit_tsec0").set_value("hour")
+    at.run()
+    assert not at.exception
+    axis = at.session_state["panel_cfg_0"]["axis"]
+    assert axis["show_x_minor_ticks"] is False
+    assert axis["x_time_ticks"]["minor_unit"] == "hour"
 
 
 def test_vector_second_file_maps_to_config(sample_path):

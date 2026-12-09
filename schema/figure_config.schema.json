@@ -704,7 +704,15 @@
               "properties": {
                 "levels": {},
                 "linewidth": {},
-                "color": {}
+                "color": {},
+                "label_mode": {
+                  "enum": [
+                    "inherit",
+                    "on",
+                    "off",
+                    null
+                  ]
+                }
               },
               "patternProperties": {
                 "^_": {}
@@ -5304,6 +5312,8 @@
               ]
             },
             "time_axis_format": {},
+            "x_lim": {},
+            "y_lim": {},
             "x_label": {},
             "y_label": {},
             "label_fontsize": {},
@@ -5354,6 +5364,58 @@
             "y_tick_positions": {},
             "x_tick_labels": {},
             "y_tick_labels": {},
+            "x_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
+            "y_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
             "show_x_minor_ticks": {
               "type": [
                 "boolean",
@@ -5400,6 +5462,12 @@
                 "linestyle": {
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "minor": {
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 }
@@ -6049,6 +6117,58 @@
             "y_tick_positions": {},
             "x_tick_labels": {},
             "y_tick_labels": {},
+            "x_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
+            "y_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
             "show_x_minor_ticks": {
               "type": [
                 "boolean",
@@ -6095,6 +6215,12 @@
                 "linestyle": {
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "minor": {
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 },
@@ -6691,6 +6817,58 @@
             "y_tick_positions": {},
             "x_tick_labels": {},
             "y_tick_labels": {},
+            "x_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
+            "y_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
             "show_x_minor_ticks": {
               "type": [
                 "boolean",
@@ -6737,6 +6915,12 @@
                 "linestyle": {
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "minor": {
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 }
@@ -7326,6 +7510,58 @@
             "y_tick_positions": {},
             "x_tick_labels": {},
             "y_tick_labels": {},
+            "x_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
+            "y_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
             "show_x_minor_ticks": {
               "type": [
                 "boolean",
@@ -7372,6 +7608,12 @@
                 "linestyle": {
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "minor": {
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 }
@@ -8151,6 +8393,58 @@
             "y_tick_positions": {},
             "x_tick_labels": {},
             "y_tick_labels": {},
+            "x_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
+            "y_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
             "show_x_minor_ticks": {
               "type": [
                 "boolean",
@@ -8197,6 +8491,12 @@
                 "linestyle": {
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "minor": {
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 }
@@ -8725,6 +9025,58 @@
             "y_tick_positions": {},
             "x_tick_labels": {},
             "y_tick_labels": {},
+            "x_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
+            "y_time_ticks": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "unit": {},
+                "step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minor_unit": {},
+                "minor_step": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "patternProperties": {
+                "^_": {}
+              },
+              "additionalProperties": false
+            },
             "show_x_minor_ticks": {
               "type": [
                 "boolean",
@@ -8771,6 +9123,12 @@
                 "linestyle": {
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "minor": {
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 }

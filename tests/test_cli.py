@@ -104,9 +104,17 @@ def test_example_validates_renders_and_script_matches(name, files, tmp_path):
     assert code == 0, out + err
     assert "handoff envelope OK" in out
 
+    # render は別プロセスで (再現スクリプトと同じ条件)。同じプロセスで先に別の地図
+    # (map_fill_contour 等) を描いていると、cartopy の海岸線のラスタが 1 画素だけ変わり
+    # (頂点・線幅・位置は完全に同じ、描画状態の持ち越し)、新規プロセスで動く再現
+    # スクリプトの PNG と一致しなくなる (2026-12-08、docs/implementation_checklist.md E)
     png = tmp_path / "render.png"
-    code, out, err = _run(["render", str(env_path), "-o", str(png), "--dpi", "72"])
-    assert code == 0, out + err
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["MPLBACKEND"] = "Agg"
+    run = subprocess.run([PY, "-m", "climcanvas", "render", str(env_path), "-o", str(png),
+                          "--dpi", "72"], cwd=ROOT, env=env, capture_output=True, text=True,
+                         timeout=300)
+    assert run.returncode == 0, run.stderr[-2000:]
     assert png.exists()
 
     script = tmp_path / "repro.py"
@@ -116,8 +124,6 @@ def test_example_validates_renders_and_script_matches(name, files, tmp_path):
     text = script.read_text(encoding="utf-8")
     assert "climcanvas" not in text, "再現スクリプトがアプリに依存している"
     # 別ディレクトリ・PYTHONPATH なしで実行 (スタンドアロン)
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    env["MPLBACKEND"] = "Agg"
     run = subprocess.run([PY, str(script)], cwd=tmp_path, env=env, capture_output=True, text=True,
                          timeout=300)
     assert run.returncode == 0, run.stderr[-2000:]
