@@ -1779,7 +1779,9 @@ def test_session_dir_guard_rejects_outside(tmp_path, monkeypatch):
 
 
 # --- 公開デモ運用 (CC_MODE=demo、docs/public_demo_plan.md Step 1) ---
-# サンプルだけ開ける・サーバー側の保存/復元と起動時プリセットが消える・バナーが出る・出力の上限
+# サンプルだけ開ける・サーバー側の保存と起動時プリセットが消える・バナーが出る・出力の上限。
+# 最初の画面の簡略化 (2026-12-10、同「最初の画面の簡略化」): セッション復元が丸ごと無い・見出しは
+# 「データの読み込み」・許可ディレクトリのファイル一覧は expander に隠さずそのまま出る
 
 def test_demo_mode_hides_server_side_saving_and_shows_banner(sample_path, tmp_path, monkeypatch):
     import os as _os
@@ -1793,6 +1795,27 @@ def test_demo_mode_hides_server_side_saving_and_shows_banner(sample_path, tmp_pa
     for k in ("_session_save_btn", "_session_overwrite_btn", "_session_restore_btn",
               "save_startup_preset", "delete_startup_preset"):
         assert k not in keys, k
+    # セッション復元は expander ごと無い (アップロードも無い)。見出しは「データの読み込み」
+    assert not any("セッション復元" in e.label for e in at.expander)
+    assert not any(u.key == "cfg_upload" for u in at.get("file_uploader"))
+    headers = [h.value for h in at.header]
+    assert "データの読み込み" in headers and "データ・セッション読み込み" not in headers
+    # 保存側の caption は「このデモでは復元できません」(復元へ誘導しない)
+    assert any("このデモでは復元できません" in c.value for c in at.caption)
+    # 許可ディレクトリ (サンプル) のファイル一覧は expander に隠さずそのまま出る。許可ディレクトリの
+    # caption・現在地の行・ワイルドカードのボタンは出ない。クリックでパス欄に入る
+    assert not any("許可ディレクトリから選ぶ" in e.label for e in at.expander)
+    assert not any("許可されているディレクトリ" in c.value for c in at.caption)
+    assert not any("現在地" in m.value for m in at.sidebar.markdown)
+    assert "_browse_allnc" not in keys
+    _sample_name = _os.path.basename(sample_path)
+    assert f"_browse_file_{_sample_name}" in keys
+    at.text_input(key="_new_file_path").set_value("")
+    at.run()
+    _button(at, f"_browse_file_{_sample_name}").set_value(True)
+    at.run()
+    assert not at.exception
+    assert at.session_state["_new_file_path"] == _os.path.join(_os.path.dirname(sample_path), _sample_name)
     # 手元 PC とのやり取り (セッションのダウンロード) は残る。download_button は AppTest の
     # 要素ツリーに専用クラスが無く UnknownElement (type だけ) として入るので type で探す
     assert any(getattr(e, "type", None) == "download_button" for e in at.sidebar), \
@@ -1826,6 +1849,10 @@ def test_local_mode_has_no_demo_banner_or_cap(sample_path):
     assert not any("300 dpi" in c.value for c in at.caption)
     keys = {b.key for b in at.get("button")}
     assert {"_session_save_btn", "save_startup_preset"} <= keys
+    # セッション復元 (expander + アップロード) と見出し「データ・セッション読み込み」は local のまま
+    assert any("セッション復元" in e.label for e in at.expander)
+    assert any(u.key == "cfg_upload" for u in at.get("file_uploader"))
+    assert "データ・セッション読み込み" in [h.value for h in at.header]
 
 
 def test_demo_entry_point_runs_real_app(monkeypatch):
@@ -1851,6 +1878,10 @@ def test_demo_entry_point_runs_real_app(monkeypatch):
     assert _os.environ["CC_LANG"] == "en"
     assert at.session_state["ui_lang"] == "en"
     assert any("This is a public demo" in i.value for i in at.info)
+    # 最初の画面 (英語): 見出し「Load data」、案内は「サンプルを選んで Add」、セッション復元は無い
+    assert "Load data" in [h.value for h in at.header]
+    assert any("Choose a sample file" in i.value for i in at.info)
+    assert not at.expander
     # タイトル下の一行は公開デモ専用の長い版 (検索エンジンの説明文に拾われる前提。版も入る)
     assert any("Public demo (ver " in c.value and "climate" in c.value and "MP4 / GIF" in c.value
                for c in at.caption)
@@ -1862,7 +1893,10 @@ def test_demo_entry_point_runs_real_app(monkeypatch):
     imgs = at.get("imgs")
     assert len(imgs) == 1 and "JRA-3Q" in imgs[0].proto.imgs[0].caption
     assert any("gallery.html" in m.value for m in at.markdown)
-    # 既定のパス欄がそのサンプルを指し、そのまま「追加」で開ける
+    # 2 つのサンプルがボタンで並ぶ (expander なし)。既定のパス欄が sample_atmos.nc を指し、
+    # そのまま「追加」で開ける
+    keys = {b.key for b in at.get("button")}
+    assert {"_browse_file_sample_atmos.nc", "_browse_file_sample_1d_time.nc"} <= keys
     sample = demo_dir / "sample_atmos.nc"
     assert at.session_state["_new_file_path"] == str(sample)
     _button(at, "add_file").set_value(True)

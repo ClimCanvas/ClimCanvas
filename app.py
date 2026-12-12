@@ -239,7 +239,8 @@ def _session_dir_browser(roots: list[str], side: str, root_help: str | None = No
 
 
 def _allowed_dir_browser(allowed_dirs: list[str], target_key: str,
-                         key_prefix: str = "_browse", allow_multi: bool = False) -> None:
+                         key_prefix: str = "_browse", allow_multi: bool = False,
+                         compact: bool = False) -> None:
     """許可ディレクトリの中を辿って .nc を選ぶ Streamlit ネイティブのブラウザ。
 
     リモート運用想定 (tkinter ダイアログが動かないヘッドレス環境用)。選んだファイルの
@@ -251,9 +252,12 @@ def _allowed_dir_browser(allowed_dirs: list[str], target_key: str,
     `{dir}/*.nc` のワイルドカードを欄に入れ、一覧テキスト (.lst) も一覧して選べるようにする
     (複数ファイルの時間結合、docs/multifile_glob_plan.md)。座標ファイルの欄には出さない
     (1 ファイル限定)。一覧テキストの拡張子は .lst だけ (2026-10-21 ユーザー判断)。
+    compact=True (公開デモの最初の画面。expander の外にそのまま出す) では、許可ディレクトリの
+    caption を出さず、現在地の行もルートから下りたときだけ出す (サンプル 2 つの一覧が主役)。
     """
-    st.caption(t("許可されているディレクトリ: {dirs}",
-                 dirs=", ".join(f"`{d}`" for d in allowed_dirs)))
+    if not compact:
+        st.caption(t("許可されているディレクトリ: {dirs}",
+                     dirs=", ".join(f"`{d}`" for d in allowed_dirs)))
     # ルート (複数の許可 dir があれば selectbox で切替)。現在地の管理と
     # 上へ / 📂 のボタンはセッションの保存先ブラウザと共用 (_dir_nav_*)
     if len(allowed_dirs) > 1:
@@ -262,7 +266,8 @@ def _allowed_dir_browser(allowed_dirs: list[str], target_key: str,
         cur_root = allowed_dirs[0]
     cur = _dir_nav_current(cur_root, key_prefix)
     # 現在地は「許可ディレクトリ名/相対パス」形式で表示する (_nav_location)
-    st.markdown(t("**現在地**: `{path}`", path=_nav_location(cur_root, cur)))
+    if not compact or os.path.realpath(cur) != os.path.realpath(cur_root):
+        st.markdown(t("**現在地**: `{path}`", path=_nav_location(cur_root, cur)))
     try:
         entries = sorted(os.listdir(cur))
     except OSError as e:
@@ -430,7 +435,8 @@ with st.sidebar:
     # 右上メニューの About (版・フィードバックフォーム・Issues) を今の UI 言語で
     set_about_menu()
 
-    st.header(t("データ・セッション読み込み"))
+    # 公開デモはセッション復元が無いので「データの読み込み」
+    st.header(t("データの読み込み") if _demo else t("データ・セッション読み込み"))
 
     # 作業の再開 (セッション復元) は、以下のすべての widget より先に評価する。
     # これによって `pending_file_path` を含む値も「widget 描画前の初期値」として
@@ -439,19 +445,18 @@ with st.sidebar:
     # スロット復元できる (リモート運用の「昨日の続き」がワンクリックになる)
     import json as _json_mod
     # 運用形態 _app_mode / _remote / _demo はタイトル直下で決めてある
-    st.markdown(t("**作業の再開**"))
-    with st.expander(t("セッション復元"), expanded=False):
-        # 色の対応: 青 = ClimCanvas を動かすマシン側 (local=PC / remote=サーバー)、
-        # オレンジ = 手元 PC とのファイル受け渡し (アップロード/ダウンロード)。
-        # 保存側のタブと共通
-        # 公開デモではサーバー側 (青) のタブを出さず、アップロードだけを素のまま出す
-        if _demo:
-            _tab_slot, _tab_file = None, st.container()
-        else:
+    # 公開デモでは出さない (最初の画面を「サンプルを選んで追加」だけにする。2026-12-10、
+    # docs/public_demo_plan.md「最初の画面の簡略化」)。デモにはサーバー側の保存が無く、
+    # 残っていたのはアップロードだけだった
+    if not _demo:
+        st.markdown(t("**作業の再開**"))
+        with st.expander(t("セッション復元"), expanded=False):
+            # 色の対応: 青 = ClimCanvas を動かすマシン側 (local=PC / remote=サーバー)、
+            # オレンジ = 手元 PC とのファイル受け渡し (アップロード/ダウンロード)。
+            # 保存側のタブと共通
             _tab_slot, _tab_file = st.tabs([
                 f":blue[{t('サーバーから') if _remote else t('PC から')}]",
                 f":orange[{t('アップロード')}]"])
-        if _tab_slot is not None:
             with _tab_slot:
                 st.caption(t("サーバーに保存されているセッションを選んで復元する")
                            if _remote else
@@ -495,77 +500,77 @@ with st.sidebar:
                             st.error(t("復元失敗: {e}", e=e))
                 else:
                     st.caption(t("(このディレクトリには保存済みのセッションがありません)"))
-        with _tab_file:
-            st.caption(t("手元 PC に保存したセッションファイルを読み込む"))
-            if st.session_state.get("_cfg_applied_id"):
-                # 読み込み済みの間はアップローダを出さない — 別ファイルの
-                # 追加アップロードで作業状態が即座に上書きされる事故を防ぐ。
-                # 差し替えは明示的にクリアしてから (アップローダは描画しない run で
-                # widget 状態ごと破棄される。cfg_upload はセッション除外キーなので
-                # 冒頭の自己代入ループにも保持されない)
-                _loaded_msg = st.session_state.pop("_cfg_loaded_msg", None)
-                if _loaded_msg is not None:
-                    st.success(t("セッションを読み込みました ({n} 項目)", n=_loaded_msg))
-                st.caption(t("読み込み済み: {name}",
-                             name=st.session_state.get("_cfg_applied_name", "")))
-                if st.button(t("別のセッションファイルを読み込む"),
-                             key="_cfg_clear_btn"):
-                    st.session_state.pop("_cfg_applied_id", None)
-                    st.session_state.pop("_cfg_applied_name", None)
-                    st.rerun()
-                cfg_up = None
-            else:
-                cfg_up = st.file_uploader(
-                    t("セッションファイル"),
-                    type=["json"], key="cfg_upload")
-            if cfg_up is not None:
-                # 同じファイルを毎 rerun で再適用しないように file_id を覚えておく
-                fid = getattr(cfg_up, "file_id", None) or f"{cfg_up.name}:{cfg_up.size}"
-                if st.session_state.get("_cfg_applied_id") != fid:
-                    try:
-                        loaded = _json_mod.loads(cfg_up.getvalue())
-                        if is_handoff(loaded):
-                            # 受け渡しファイル (封筒)。データのパスは絶対パスであること
-                            # (アップロードでは封筒の置き場所が分からない)
-                            try:
-                                applied = hydrate_into_session(
-                                    loaded, base_dir=None, name=cfg_up.name,
-                                    allowed_dirs=_load_allowed_dirs())
-                            except HydrateError as e:
-                                st.error(t("受け渡しファイルを開けませんでした: {e}", e=e))
+            with _tab_file:
+                st.caption(t("手元 PC に保存したセッションファイルを読み込む"))
+                if st.session_state.get("_cfg_applied_id"):
+                    # 読み込み済みの間はアップローダを出さない — 別ファイルの
+                    # 追加アップロードで作業状態が即座に上書きされる事故を防ぐ。
+                    # 差し替えは明示的にクリアしてから (アップローダは描画しない run で
+                    # widget 状態ごと破棄される。cfg_upload はセッション除外キーなので
+                    # 冒頭の自己代入ループにも保持されない)
+                    _loaded_msg = st.session_state.pop("_cfg_loaded_msg", None)
+                    if _loaded_msg is not None:
+                        st.success(t("セッションを読み込みました ({n} 項目)", n=_loaded_msg))
+                    st.caption(t("読み込み済み: {name}",
+                                 name=st.session_state.get("_cfg_applied_name", "")))
+                    if st.button(t("別のセッションファイルを読み込む"),
+                                 key="_cfg_clear_btn"):
+                        st.session_state.pop("_cfg_applied_id", None)
+                        st.session_state.pop("_cfg_applied_name", None)
+                        st.rerun()
+                    cfg_up = None
+                else:
+                    cfg_up = st.file_uploader(
+                        t("セッションファイル"),
+                        type=["json"], key="cfg_upload")
+                if cfg_up is not None:
+                    # 同じファイルを毎 rerun で再適用しないように file_id を覚えておく
+                    fid = getattr(cfg_up, "file_id", None) or f"{cfg_up.name}:{cfg_up.size}"
+                    if st.session_state.get("_cfg_applied_id") != fid:
+                        try:
+                            loaded = _json_mod.loads(cfg_up.getvalue())
+                            if is_handoff(loaded):
+                                # 受け渡しファイル (封筒)。データのパスは絶対パスであること
+                                # (アップロードでは封筒の置き場所が分からない)
+                                try:
+                                    applied = hydrate_into_session(
+                                        loaded, base_dir=None, name=cfg_up.name,
+                                        allowed_dirs=_load_allowed_dirs())
+                                except HydrateError as e:
+                                    st.error(t("受け渡しファイルを開けませんでした: {e}", e=e))
+                                else:
+                                    st.session_state["_cfg_applied_id"] = fid
+                                    st.session_state["_cfg_applied_name"] = cfg_up.name
+                                    st.session_state["_cfg_loaded_msg"] = applied
+                                    st.rerun()
+                            elif "datasets" not in loaded:
+                                # セッション以外の JSON (個人プリセット等) は受け付けない。
+                                # _serialize_session の出力は datasets キーを必ず含むことを利用
+                                # (適用済み扱いにしないので、ファイルを外すまでエラーが出続ける)
+                                st.error(t("セッションの JSON ではないようです (`datasets` が"
+                                           "含まれていません)。個人プリセットは `{path}` に置くと"
+                                           "起動時に自動適用されます", path=STARTUP_PRESET_PATH))
                             else:
+                                # ボタン・アップローダー系キーは Streamlit が programmatic 設定を
+                                # 拒否するためスキップ (古い JSON がこれらを含んでいても安全)
+                                applied = 0
+                                for k, v in _migrate_loaded_session(loaded).items():
+                                    if _is_session_excluded(k):
+                                        continue
+                                    st.session_state[k] = _migrate_legacy_value(
+                                        k, _from_json_safe(v))
+                                    applied += 1
                                 st.session_state["_cfg_applied_id"] = fid
                                 st.session_state["_cfg_applied_name"] = cfg_up.name
+                                st.session_state["_session_provenance"] = {
+                                    "kind": "file", "name": cfg_up.name}
+                                # このアップローダ自身の表示分岐は上で評価済みのため
+                                # st.rerun() で「読み込み済み」表示へ即切替する
+                                # (成功メッセージは _cfg_loaded_msg で持ち越す)
                                 st.session_state["_cfg_loaded_msg"] = applied
                                 st.rerun()
-                        elif "datasets" not in loaded:
-                            # セッション以外の JSON (個人プリセット等) は受け付けない。
-                            # _serialize_session の出力は datasets キーを必ず含むことを利用
-                            # (適用済み扱いにしないので、ファイルを外すまでエラーが出続ける)
-                            st.error(t("セッションの JSON ではないようです (`datasets` が"
-                                       "含まれていません)。個人プリセットは `{path}` に置くと"
-                                       "起動時に自動適用されます", path=STARTUP_PRESET_PATH))
-                        else:
-                            # ボタン・アップローダー系キーは Streamlit が programmatic 設定を
-                            # 拒否するためスキップ (古い JSON がこれらを含んでいても安全)
-                            applied = 0
-                            for k, v in _migrate_loaded_session(loaded).items():
-                                if _is_session_excluded(k):
-                                    continue
-                                st.session_state[k] = _migrate_legacy_value(
-                                    k, _from_json_safe(v))
-                                applied += 1
-                            st.session_state["_cfg_applied_id"] = fid
-                            st.session_state["_cfg_applied_name"] = cfg_up.name
-                            st.session_state["_session_provenance"] = {
-                                "kind": "file", "name": cfg_up.name}
-                            # このアップローダ自身の表示分岐は上で評価済みのため
-                            # st.rerun() で「読み込み済み」表示へ即切替する
-                            # (成功メッセージは _cfg_loaded_msg で持ち越す)
-                            st.session_state["_cfg_loaded_msg"] = applied
-                            st.rerun()
-                    except Exception as e:
-                        st.error(t("セッション読み込み失敗: {e}", e=e))
+                        except Exception as e:
+                            st.error(t("セッション読み込み失敗: {e}", e=e))
 
     # 読み込み済みファイルの一覧 (削除可)
     _allowed_dirs = _load_allowed_dirs()
@@ -595,7 +600,13 @@ with st.sidebar:
 
     # 許可ディレクトリがあれば Streamlit ネイティブのブラウザを出す
     # (リモート運用想定: tkinter ダイアログが動かないヘッドレス環境用)
-    if _allowed_dirs:
+    if _allowed_dirs and _demo:
+        # 公開デモ: 開けるのはサンプル 2 つだけなので、expander に隠さずファイルの一覧を
+        # そのまま出す (compact: 許可ディレクトリの表示・現在地の行なし。ワイルドカード
+        # 「このフォルダの *.nc をすべて」も出さない — 2 つのサンプルは結合できない)。
+        # 2026-12-10、docs/public_demo_plan.md「最初の画面の簡略化」
+        _allowed_dir_browser(_allowed_dirs, "_new_file_path", compact=True)
+    elif _allowed_dirs:
         with st.expander(t("📁 許可ディレクトリから選ぶ"), expanded=False):
             _allowed_dir_browser(_allowed_dirs, "_new_file_path", allow_multi=True)
 
@@ -679,7 +690,8 @@ if _handoff_report:
             st.rerun()
 
 if not st.session_state.get("datasets"):
-    st.info(t("サイドバーで netCDF ファイルのパスを指定して「追加」を押してください。"))
+    st.info(t("サイドバーでサンプルデータを選んで「追加」を押してください。") if _demo else
+            t("サイドバーで netCDF ファイルのパスを指定して「追加」を押してください。"))
     if _demo:
         # 公開デモの最初の画面 (データ未読み込み) に、サイトのギャラリーの図を 1 枚見本として出す。
         # 検索エンジンと Community Cloud のプレビュー画像 (1 日 1 回のスクリーンショット) が
@@ -897,8 +909,13 @@ with st.sidebar:
     import json as _json_mod
     section_header(t("保存"))
     with st.expander(t("セッション"), expanded=False):
+        # 公開デモには「セッション復元」が無い (最初の画面の簡略化、2026-12-10)
         st.caption(t("ファイル名・変数・時刻・領域・レイヤー構成を含む**全状態**を JSON 保存。"
-                   "復元は「データ・セッション読み込み」→「セッション復元」から"))
+                     "このデモでは復元できません (インストールした ClimCanvas の"
+                     "「セッション復元」で開けます)")
+                   if _demo else
+                   t("ファイル名・変数・時刻・領域・レイヤー構成を含む**全状態**を JSON 保存。"
+                     "復元は「データ・セッション読み込み」→「セッション復元」から"))
         session_state_json = _serialize_session()
         # 復元側「作業の再開 → セッション復元」と同じ順・同じ色のタブ構造
         # 公開デモではサーバー側 (青) のタブを出さず、ダウンロードだけを素のまま出す

@@ -7,6 +7,14 @@ and of the generated scripts. Releases before 1.0 were internal development
 versions and are not listed, and changes to the project website (home page,
 manual, FAQ, gallery) are not listed either.
 
+## 1.08.1 — 2026-12-12
+
+### Changed
+
+- Public demo: a simpler first screen. The sidebar section is now "Load data", the sample files
+  are listed directly (no "Choose from allowed directories" to open first), and the session
+  restore block is gone; downloaded sessions open in an installed ClimCanvas.
+
 ## 1.08 — 2026-12-10
 
 ### Added
